@@ -8,9 +8,11 @@ version jouable **sans serveur ni connexion**, contre une IA.
 - `web-client/offline.html` et `web-client/offline-app/` : un hôte local qui remplace le
   serveur boardgamers. Le moteur Rust (WebAssembly) tourne dans le navigateur, la partie est
   enregistrée dans le `localStorage`, et l'interface d'origine (`viewer.html`) est inchangée.
-- `server/src/ai_easy.rs` : l'IA « Facile », monothread, utilisable en WebAssembly. Elle
-  reprend la politique de jeu de l'IA Monte Carlo existante et vérifie chaque coup avec le
-  moteur avant de le jouer.
+- `server/src/ai_offline.rs` : les IA « Facile » et « Moyen », monothread, utilisables en
+  WebAssembly. Elles reprennent la génération de coups de l'IA Monte Carlo existante et
+  vérifient chaque coup avec le moteur avant de le jouer. La facile choisit au hasard ; la
+  moyenne joue chaque coup possible sur une copie de la partie et garde celui qui mène à la
+  meilleure position (points de victoire, villes, unités, avancées, ressources).
 - `web-client/vite.offline.config.ts` : build statique (avec service worker pour le mode avion).
 - `.github/workflows/offline-pages.yml` : publication automatique sur GitHub Pages.
 
@@ -25,5 +27,6 @@ npm run test:offline-ai   # parties complètes IA contre IA via le moteur WebAss
 npm run build:offline     # build statique dans dist-offline/
 ```
 
-Tests Rust de l'IA : `cargo test -p server --release --test ai_easy_tests`
+Tests Rust de l'IA : `cargo test -p server --release --test ai_offline_tests`
+(dont un match moyenne contre facile)
 (`AI_GAMES=40` pour plus de parties).

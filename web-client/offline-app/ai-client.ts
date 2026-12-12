@@ -39,20 +39,20 @@ export class AiClient {
     this.worker?.postMessage({ type: 'reset' });
   }
 
-  private ask(state: string, seat: number): Promise<string | null> {
+  private ask(state: string, seat: number, level: Difficulty): Promise<string | null> {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
-      this.ensureWorker().postMessage({ id, type: 'move', wasm: this.wasmUrl, state, seat });
+      this.ensureWorker().postMessage({ id, type: 'move', wasm: this.wasmUrl, state, seat, level });
     });
   }
 
-  async nextMove(state: string, seat: number, _difficulty: Difficulty): Promise<string | null> {
+  async nextMove(state: string, seat: number, difficulty: Difficulty): Promise<string | null> {
     // A Rust panic traps the worker's WebAssembly instance, which cannot be reused: start a
     // fresh worker (with a new random seed, so other candidate moves come first) and retry.
     for (let attempt = 1; ; attempt++) {
       try {
-        return await this.ask(state, seat);
+        return await this.ask(state, seat, difficulty);
       } catch (error) {
         console.warn(`AI error (attempt ${attempt})`, error);
         this.crash(error as Error);

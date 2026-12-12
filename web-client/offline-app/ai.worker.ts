@@ -1,11 +1,11 @@
 // Runs the AI in its own WebAssembly instance, so thinking never freezes the board.
-import init, { EasyAi } from '../.bridge/server.js';
+import init, { OfflineAi } from '../.bridge/server.js';
 
 let ready: Promise<unknown> | undefined;
-const players = new Map<number, EasyAi>();
+const players = new Map<string, OfflineAi>();
 
 self.onmessage = async (event: MessageEvent) => {
-  const { id, type, wasm, state, seat } = event.data;
+  const { id, type, wasm, state, seat, level } = event.data;
   try {
     if (type === 'reset') {
       for (const ai of players.values()) ai.free();
@@ -14,10 +14,11 @@ self.onmessage = async (event: MessageEvent) => {
     }
     ready ??= init({ module_or_path: await fetch(wasm) });
     await ready;
-    let ai = players.get(seat);
+    const key = `${seat}:${level}`;
+    let ai = players.get(key);
     if (!ai) {
-      ai = new EasyAi(seat, Math.floor(Math.random() * Number.MAX_SAFE_INTEGER));
-      players.set(seat, ai);
+      ai = new OfflineAi(seat, level, Math.floor(Math.random() * Number.MAX_SAFE_INTEGER));
+      players.set(key, ai);
     }
     const move = ai.nextMove(state) ?? null;
     self.postMessage({ id, move });
