@@ -1,5 +1,5 @@
 #![cfg(not(target_arch = "wasm32"))]
-use server::ai_offline::{Level, OfflineAi};
+use server::ai_offline::{Level, OfflineAi, Weights};
 use server::game::{CivSetupOption, GameOptions, GameState};
 use server::game_setup::{GameSetupBuilder, setup_game};
 use std::sync::Mutex;
@@ -20,6 +20,15 @@ fn play(seed: u128, levels: &[Level]) -> Result {
 }
 
 fn play_with(seed: u128, levels: &[Level], options: GameOptions) -> Result {
+    play_tuned(seed, levels, options, None)
+}
+
+fn play_tuned(
+    seed: u128,
+    levels: &[Level],
+    options: GameOptions,
+    hard_weights: Option<Weights>,
+) -> Result {
     let players = levels.len();
     let mut game = setup_game(
         &GameSetupBuilder::new(players)
@@ -37,6 +46,11 @@ fn play_with(seed: u128, levels: &[Level], options: GameOptions) -> Result {
             )
         })
         .collect();
+    if let Some(w) = hard_weights {
+        for ai in ais.iter_mut().filter(|ai| ai.level == Level::Hard) {
+            ai.weights = w.clone();
+        }
+    }
     let mut moves = 0;
     let mut slowest = Duration::ZERO;
     while !matches!(game.state, GameState::Finished) {
@@ -132,11 +146,7 @@ fn offline_ais_play_full_games_without_engine_panics() {
     record_panics();
     for seed in 1..=games() {
         let players = 2 + (seed as usize % 3);
-        let level = if seed % 2 == 0 {
-            Level::Easy
-        } else {
-            Level::Medium
-        };
+        let level = [Level::Easy, Level::Medium, Level::Hard][seed as usize % 3];
         let r = play(seed, &vec![level; players]);
         println!(
             "seed {seed}, {players} x {level:?}: {} moves, scores {:?}, slowest move {:?}",
@@ -170,17 +180,67 @@ fn medium_ai_beats_easy_ai() {
     );
 }
 
+/// The hard AI must beat the medium one most of the time: about 2 games in 3 over 70 test
+/// games. Games are not fully deterministic, so this slow match is run on demand:
+/// `cargo test --release --test ai_offline_tests hard -- --ignored --nocapture`.
+/// Seats alternate to cancel first-player bias; games run in parallel.
+/// `HARD_WEIGHTS` overrides its weights, to tune them.
+#[test]
+#[ignore = "slow, statistical: run on demand"]
+fn hard_ai_beats_medium_ai() {
+    let n = std::env::var("AI_GAMES")
+        .ok()
+        .and_then(|g| g.parse().ok())
+        .unwrap_or(16);
+    let weights = std::env::var("HARD_WEIGHTS")
+        .ok()
+        .map(|w| Weights::parse(&w).expect("12 comma separated weights"));
+    let results = std::thread::scope(|scope| {
+        let handles = (1..=n)
+            .map(|seed| {
+                let weights = weights.clone();
+                scope.spawn(move || {
+                    let hard_seat = (seed % 2) as usize;
+                    let mut levels = vec![Level::Medium; 2];
+                    levels[hard_seat] = Level::Hard;
+                    let r = play_tuned(300 + seed, &levels, GameOptions::default(), weights);
+                    (
+                        seed,
+                        r.scores[hard_seat],
+                        r.scores[1 - hard_seat],
+                        r.slowest,
+                    )
+                })
+            })
+            .collect::<Vec<_>>();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    let mut hard_wins = 0;
+    let mut margin = 0.0;
+    for (seed, hard, medium, slowest) in &results {
+        println!("game {seed}: hard {hard} vs medium {medium}, slowest move {slowest:?}");
+        if hard > medium {
+            hard_wins += 1;
+        }
+        margin += f64::from(hard - medium);
+    }
+    println!(
+        "hard won {hard_wins}/{n}, average margin {:.1}",
+        margin / n as f64
+    );
+    assert!(hard_wins * 2 > n, "hard won only {hard_wins} of {n} games");
+}
+
 /// Civilizations chosen by the players (the AIs pick one), and the base game without
 /// civilization rules: complete games in both setups, with no engine panic.
 #[test]
 fn offline_ais_choose_civilizations_and_play_without_them() {
     record_panics();
     for seed in 1..=games() {
-        let level = if seed % 2 == 0 {
-            Level::Easy
-        } else {
-            Level::Medium
-        };
+        let level = [Level::Easy, Level::Medium, Level::Hard][seed as usize % 3];
         let players = 2 + (seed as usize % 3);
         let choose = seed % 3 != 0;
         let without = seed % 2 == 1;

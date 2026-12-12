@@ -10,11 +10,13 @@ version jouable **sans serveur ni connexion**, contre une IA.
   enregistrée dans le `localStorage`, et l'interface d'origine (`viewer.html`) est inchangée.
 - `GameOptions::without_civilizations` (`server/src/game.rs`, `server/src/cache.rs`) : partie
   sans les règles des civilisations (jeu de base).
-- `server/src/ai_offline.rs` : les IA « Facile » et « Moyen », monothread, utilisables en
+- `server/src/ai_offline.rs` : les IA « Facile », « Moyen » et « Difficile », monothread, utilisables en
   WebAssembly. Elles reprennent la génération de coups de l'IA Monte Carlo existante et
   vérifient chaque coup avec le moteur avant de le jouer. La facile choisit au hasard ; la
   moyenne joue chaque coup possible sur une copie de la partie et garde celui qui mène à la
-  meilleure position (points de victoire, villes, unités, avancées, ressources).
+  meilleure position (points de victoire, villes, unités, avancées, ressources). La difficile
+  joue en plus la fin de son tour pour ses 4 meilleurs coups et garde celui qui finit le
+  tour dans la meilleure position (environ 2 victoires sur 3 contre la moyenne).
 - `web-client/vite.offline.config.ts` : build statique (avec service worker pour le mode avion).
 - `mobile/` et `android/` : l'appli Android (Capacitor) qui embarque `web-client/dist-offline`.
   Capacitor a son propre `package.json` pour que celui de `web-client` reste identique au
