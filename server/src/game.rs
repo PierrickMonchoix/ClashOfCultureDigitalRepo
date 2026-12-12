@@ -151,6 +151,10 @@ pub struct GameOptions {
     pub length: GameLength,
     #[serde(default, skip_serializing_if = "GameVariant::is_default")]
     pub variant: GameVariant,
+    /// Base game without the civilization rules: players keep a civilization for their
+    /// name, colors and pieces, but have no special advances and no leaders.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub without_civilizations: bool,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Default)]

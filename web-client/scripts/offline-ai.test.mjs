@@ -6,9 +6,18 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const engine = require('../.engine/server.js');
 
-for (const [players, level] of [[2, 'easy'], [3, 'easy'], [4, 'easy'], [2, 'medium'], [3, 'medium']]) {
-  test(`${level} AI finishes a ${players}-player game`, async () => {
-    let state = await engine.init(players, [], { civilization: 'Random' }, '1234567890'.repeat(3) + players, {});
+const random = { civilization: 'Random' };
+const chosenBase = { civilization: 'ChooseCivilization', without_civilizations: true };
+for (const [players, level, options] of [
+  [2, 'easy', random],
+  [3, 'easy', random],
+  [4, 'easy', random],
+  [2, 'medium', random],
+  [3, 'medium', random],
+  [3, 'medium', chosenBase],
+]) {
+  test(`${level} AI finishes a ${players}-player game (${JSON.stringify(options)})`, async () => {
+    let state = await engine.init(players, [], options, '1234567890'.repeat(3) + players, {});
     // Barbarians and pirates are extra seats that can have to answer events too.
     const ais = new Map();
     const ai = (seat) => {

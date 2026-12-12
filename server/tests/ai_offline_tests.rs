@@ -1,6 +1,6 @@
 #![cfg(not(target_arch = "wasm32"))]
 use server::ai_offline::{Level, OfflineAi};
-use server::game::GameState;
+use server::game::{CivSetupOption, GameOptions, GameState};
 use server::game_setup::{GameSetupBuilder, setup_game};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -16,10 +16,15 @@ struct Result {
 
 /// Plays a complete game: every move must be legal and the game must end.
 fn play(seed: u128, levels: &[Level]) -> Result {
+    play_with(seed, levels, GameOptions::default())
+}
+
+fn play_with(seed: u128, levels: &[Level], options: GameOptions) -> Result {
     let players = levels.len();
     let mut game = setup_game(
         &GameSetupBuilder::new(players)
             .seed(format!("{seed:032}"))
+            .options(options)
             .build(),
     );
     // Barbarians and pirates are extra players: they can have to answer events too.
@@ -47,6 +52,13 @@ fn play(seed: u128, levels: &[Level]) -> Result {
         slowest = slowest.max(start.elapsed());
         game = server::board_history::execute(game, action, p).expect("AI action must be legal");
         moves += 1;
+    }
+    if game.options.without_civilizations {
+        for p in game.players.iter().filter(|p| p.is_human()) {
+            assert!(p.special_advances.is_empty(), "special advance without civilizations");
+            assert!(p.recruited_leaders.is_empty(), "leader without civilizations");
+            assert!(p.available_leaders.is_empty(), "leader without civilizations");
+        }
     }
     let scores = game
         .players
@@ -147,4 +159,36 @@ fn medium_ai_beats_easy_ai() {
         medium_wins * 4 >= n * 3,
         "medium won only {medium_wins} of {n} games"
     );
+}
+
+/// Civilizations chosen by the players (the AIs pick one), and the base game without
+/// civilization rules: complete games in both setups, with no engine panic.
+#[test]
+fn offline_ais_choose_civilizations_and_play_without_them() {
+    record_panics();
+    for seed in 1..=games() {
+        let level = if seed % 2 == 0 {
+            Level::Easy
+        } else {
+            Level::Medium
+        };
+        let players = 2 + (seed as usize % 3);
+        let choose = seed % 3 != 0;
+        let without = seed % 2 == 1;
+        let options = GameOptions {
+            civilization: if choose {
+                CivSetupOption::ChooseCivilization
+            } else {
+                CivSetupOption::Random
+            },
+            without_civilizations: without,
+            ..GameOptions::default()
+        };
+        let r = play_with(200 + seed, &vec![level; players], options);
+        println!(
+            "seed {seed}, {players} x {level:?}, choose {choose}, without civilizations {without}: {} moves, scores {:?}",
+            r.moves, r.scores
+        );
+    }
+    assert_no_panics();
 }

@@ -167,11 +167,17 @@
           <option value="medium">Moyen</option>
           <option value="hard" disabled>Difficile (bientôt)</option>
         </select>
-        <label for="civilization">Civilisations</label>
+        <label for="civilization">Ta civilisation</label>
         <select id="civilization">
-          <option value="Random" selected>Aléatoires</option>
-          <option value="ChooseCivilization" disabled>Au choix (bientôt)</option>
+          <option value="Random" selected>Tirée au hasard</option>
+          <option value="ChooseCivilization">Au choix</option>
         </select>
+        <label for="rules">Règles des civilisations</label>
+        <select id="rules">
+          <option value="with" selected>Avec (avancées spéciales et chefs)</option>
+          <option value="without">Sans (jeu de base)</option>
+        </select>
+        <p class="hint" id="rules-hint" hidden>Sans les règles, chaque joueur garde une civilisation pour son nom, sa couleur et ses pièces, mais n'a ni avancées spéciales ni chefs.</p>
         <p class="hint">La partie en cours sera remplacée. Tout est enregistré sur cet appareil.</p>
         <div class="actions">
           <button value="cancel" type="submit">Annuler</button>

@@ -151,12 +151,12 @@ impl Cache {
                 .map(|incident| (incident.id, incident))
                 .collect(),
 
-            all_civilizations: civilizations::get_all_uncached()
+            all_civilizations: playable_civilizations(options)
                 .into_iter()
                 .filter(Civilization::can_choose)
                 .sorted_by_key(|c| c.name.clone())
                 .collect_vec(),
-            civilizations_by_name: civilizations::get_all_uncached()
+            civilizations_by_name: playable_civilizations(options)
                 .into_iter()
                 .map(|c| (c.name.clone(), c))
                 .collect(),
@@ -402,4 +402,17 @@ fn status_phase_handlers() -> HashMap<StatusPhaseStateType, Ability> {
         (ChangeGovernmentType, may_change_government()),
         (DetermineFirstPlayer, determine_first_player()),
     ])
+}
+
+/// Civilizations as played with these options. Without the civilization rules, each one
+/// only keeps its name (colors, pieces): no special advances, leaders or start tiles.
+fn playable_civilizations(options: &GameOptions) -> Vec<Civilization> {
+    let civilizations = civilizations::get_all_uncached();
+    if !options.without_civilizations {
+        return civilizations;
+    }
+    civilizations
+        .into_iter()
+        .map(|c| Civilization::new(&c.name, vec![], vec![], None))
+        .collect()
 }

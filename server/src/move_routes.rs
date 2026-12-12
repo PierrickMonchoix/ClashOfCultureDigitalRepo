@@ -320,7 +320,7 @@ pub(crate) fn sea_routes(
                 continue;
             }
             // Passing through a space must respect the same fleet stacking limit.
-            if player.civilization.name == "Carthage" {
+            if player.civilization.name == "Carthage" && !game.options.without_civilizations {
                 let ships = player
                     .get_units(position)
                     .iter()

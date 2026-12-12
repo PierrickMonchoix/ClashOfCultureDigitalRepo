@@ -116,11 +116,11 @@ function persist() {
   }
 }
 
-async function newGame(players: number, difficulty: Difficulty, civilization: string) {
+async function newGame(players: number, difficulty: Difficulty, civilization: string, withoutCivilizations: boolean) {
   const seed = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => (b % 10).toString())
     .join('')
     .padEnd(32, '0');
-  let state = await init(players, [], { civilization }, seed, {});
+  let state = await init(players, [], { civilization, without_civilizations: withoutCivilizations }, seed, {});
   state = setPlayerMetaData(state, HUMAN, { name: 'Toi' });
   for (let i = 1; i < players; i++) state = setPlayerMetaData(state, i, { name: AI_NAMES[i - 1] });
   save = { version: 1, state, revision: 0, players, difficulty, createdAt: new Date().toISOString() };
@@ -217,14 +217,19 @@ addEventListener('message', async (event) => {
 });
 
 document.querySelector('#new-game')!.addEventListener('click', () => setup.showModal());
+const rules = document.querySelector<HTMLSelectElement>('#rules')!;
+rules.addEventListener('change', () => {
+  document.querySelector<HTMLElement>('#rules-hint')!.hidden = rules.value !== 'without';
+});
 setup.addEventListener('close', async () => {
   if (setup.returnValue !== 'start' || !engineReady) return;
   const players = Number(document.querySelector<HTMLSelectElement>('#players')!.value);
   const difficulty = document.querySelector<HTMLSelectElement>('#difficulty')!.value as Difficulty;
   const civilization = document.querySelector<HTMLSelectElement>('#civilization')!.value;
+  const without = document.querySelector<HTMLSelectElement>('#rules')!.value === 'without';
   setStatus('Préparation de la partie…', true);
   try {
-    await newGame(players, difficulty, civilization);
+    await newGame(players, difficulty, civilization, without);
   } catch (error) {
     showError(String(error));
   }

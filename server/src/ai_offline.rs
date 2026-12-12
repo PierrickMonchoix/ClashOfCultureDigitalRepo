@@ -98,6 +98,22 @@ impl OfflineAi {
 
     fn candidates(&mut self, game: &Game) -> Vec<Action> {
         let player = self.player_index;
+        if game.state == GameState::ChooseCivilization {
+            // Any civilization still free, in random order.
+            let mut free = game
+                .cache
+                .get_civilizations()
+                .iter()
+                .filter(|c| c.is_used(game).is_none())
+                .map(|c| Action::ChooseCivilization(c.name.clone()))
+                .collect::<Vec<_>>();
+            let mut ordered = Vec::new();
+            while !free.is_empty() {
+                let i = self.rng.range(0, free.len());
+                ordered.push(free.swap_remove(i));
+            }
+            return ordered;
+        }
         let can_move = PlayingActionType::MoveUnits
             .is_available(game, player)
             .is_ok();

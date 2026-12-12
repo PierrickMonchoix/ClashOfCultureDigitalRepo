@@ -536,7 +536,8 @@ pub(crate) fn validate_recruit(
     if r.attack_pirates && (r.units.ships == 0 || !pirate_port(game, p, r.city_position)) {
         return Err("Choose Ships at a Port with pirates".into());
     }
-    if p.civilization.name == "Carthage" && r.units.ships > 0 {
+    if p.civilization.name == "Carthage" && !game.options.without_civilizations && r.units.ships > 0
+    {
         if let Some(pos) = p.get_city(r.city_position).port_position {
             let mut count = p
                 .get_units(pos)

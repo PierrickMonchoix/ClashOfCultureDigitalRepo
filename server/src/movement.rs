@@ -967,6 +967,7 @@ fn move_route_result(
     }
     if game.map.is_sea(dest)
         && player.civilization.name == "Carthage"
+        && !game.options.without_civilizations
         && embark_carrier_id.is_none()
     {
         let own = player
