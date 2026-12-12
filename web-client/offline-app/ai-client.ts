@@ -1,6 +1,13 @@
 import type { Difficulty } from './save';
 import AiWorker from './ai.worker?worker';
 
+/**
+ * Engine AI behind each difficulty. The engine's random "easy" AI is no longer offered:
+ * Facile is the one-move evaluation, Moyen looks to the end of its turn, Difficile is the
+ * Monte Carlo AI (thinks a few seconds per decision).
+ */
+const ENGINE_LEVEL: Record<Difficulty, string> = { easy: 'medium', medium: 'hard', hard: 'expert' };
+
 /** Talks to the AI worker, restarting it if it crashes. */
 export class AiClient {
   private worker: Worker | null = null;
@@ -39,7 +46,7 @@ export class AiClient {
     this.worker?.postMessage({ type: 'reset' });
   }
 
-  private ask(state: string, seat: number, level: Difficulty): Promise<string | null> {
+  private ask(state: string, seat: number, level: string): Promise<string | null> {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
@@ -50,9 +57,11 @@ export class AiClient {
   async nextMove(state: string, seat: number, difficulty: Difficulty): Promise<string | null> {
     // A Rust panic traps the worker's WebAssembly instance, which cannot be reused: start a
     // fresh worker (with a new random seed, so other candidate moves come first) and retry.
+    // The last attempt falls back to a simpler AI, so the game never gets stuck.
+    const level = ENGINE_LEVEL[difficulty] ?? 'medium';
     for (let attempt = 1; ; attempt++) {
       try {
-        return await this.ask(state, seat, difficulty);
+        return await this.ask(state, seat, attempt < 3 ? level : 'medium');
       } catch (error) {
         console.warn(`AI error (attempt ${attempt})`, error);
         this.crash(error as Error);

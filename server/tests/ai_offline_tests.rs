@@ -51,6 +51,11 @@ fn play_tuned(
             ai.weights = w.clone();
         }
     }
+    if let Some(ms) = std::env::var("EXPERT_MS").ok().and_then(|s| s.parse().ok()) {
+        for ai in ais.iter_mut().filter(|ai| ai.level == Level::Expert) {
+            ai.think_ms = ms;
+        }
+    }
     let mut moves = 0;
     let mut slowest = Duration::ZERO;
     while !matches!(game.state, GameState::Finished) {
@@ -260,4 +265,101 @@ fn offline_ais_choose_civilizations_and_play_without_them() {
         );
     }
     assert_no_panics();
+}
+
+/// The expert AI must beat the hard one most of the time. Slow (several seconds per expert
+/// move): run on demand, `EXPERT_MS` overrides its thinking time per decision.
+#[test]
+#[ignore = "slow, statistical: run on demand"]
+fn expert_ai_beats_hard_ai() {
+    let n: u128 = std::env::var("AI_GAMES")
+        .ok()
+        .and_then(|g| g.parse().ok())
+        .unwrap_or(8);
+    let results = std::thread::scope(|scope| {
+        let handles = (1..=n)
+            .map(|seed| {
+                scope.spawn(move || {
+                    let expert_seat = (seed % 2) as usize;
+                    let mut levels = vec![Level::Hard; 2];
+                    levels[expert_seat] = Level::Expert;
+                    let r = play(500 + seed, &levels);
+                    (
+                        seed,
+                        r.scores[expert_seat],
+                        r.scores[1 - expert_seat],
+                        r.slowest,
+                    )
+                })
+            })
+            .collect::<Vec<_>>();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    let mut wins = 0;
+    let mut margin = 0.0;
+    for (seed, expert, hard, slowest) in &results {
+        println!("game {seed}: expert {expert} vs hard {hard}, slowest move {slowest:?}");
+        if expert > hard {
+            wins += 1;
+        }
+        margin += f64::from(expert - hard);
+    }
+    println!(
+        "expert won {wins}/{n}, average margin {:.1}",
+        margin / n as f64
+    );
+    assert!(wins * 2 > n, "expert won only {wins} of {n} games");
+}
+
+/// Experiment: the original Monte Carlo AI (native threads) against the hard AI.
+#[test]
+#[ignore = "experiment"]
+fn monte_carlo_vs_hard() {
+    let n: u128 = std::env::var("AI_GAMES")
+        .ok()
+        .and_then(|g| g.parse().ok())
+        .unwrap_or(2);
+    let ms: u64 = std::env::var("MC_MS")
+        .ok()
+        .and_then(|g| g.parse().ok())
+        .unwrap_or(1000);
+    for seed in 1..=n {
+        let mc_seat = (seed % 2) as usize;
+        let mut game = setup_game(
+            &GameSetupBuilder::new(2)
+                .seed(format!(
+                    "{:032}",
+                    700 + seed
+                        + std::env::var("SEED_OFFSET")
+                            .ok()
+                            .and_then(|s| s.parse::<u128>().ok())
+                            .unwrap_or(0)
+                ))
+                .build(),
+        );
+        let mut mc = server::ai::AI::new(1.0, Duration::from_millis(ms), false, &game, mc_seat);
+        let mut ais: Vec<OfflineAi> = (0..game.players.len())
+            .map(|p| OfflineAi::new(p, Level::Hard, seed * 10 + p as u128))
+            .collect();
+        let mut slowest = Duration::ZERO;
+        while !matches!(game.state, GameState::Finished) {
+            let p = game.active_player();
+            let start = Instant::now();
+            let action = if p == mc_seat {
+                mc.next_action(&game)
+            } else {
+                ais[p].next_action(&game).unwrap()
+            };
+            if p == mc_seat {
+                slowest = slowest.max(start.elapsed());
+            }
+            game = server::board_history::execute(game, action, p).expect("legal");
+        }
+        let mcs = game.players[mc_seat].victory_points(&game);
+        let hs = game.players[1 - mc_seat].victory_points(&game);
+        println!("game {seed}: monte carlo {mcs} vs hard {hs}, slowest {slowest:?}");
+    }
 }

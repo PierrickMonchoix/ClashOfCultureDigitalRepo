@@ -18,7 +18,8 @@ pub mod action_card;
 mod action_cost;
 pub mod action_queue;
 pub mod advance;
-#[cfg(not(target_arch = "wasm32"))]
+// The threaded Monte Carlo AI is native only; its rollouts also serve the offline expert AI.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code, unused_imports))]
 pub mod ai;
 pub mod ai_actions;
 pub mod ai_collect;

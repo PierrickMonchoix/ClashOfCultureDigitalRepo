@@ -3,7 +3,9 @@ use std::time::Duration;
 use std::vec;
 
 use itertools::Itertools;
+#[cfg(not(target_arch = "wasm32"))]
 use num_cpus;
+#[cfg(not(target_arch = "wasm32"))]
 use tokio::runtime::Runtime;
 
 use crate::ai_actions::AiActions;
@@ -24,6 +26,7 @@ const ADAPTIVE_DIFFICULTY_SCORE_THRESHOLD: f64 = 10.0;
 const ALLOCATE_UNITS_EVALUATION_TIME: f64 = 0.1;
 const PRUNING_ITERATIONS: usize = 3;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub struct AI {
     rng: Rng,
     pub difficulty: f64,
@@ -33,6 +36,7 @@ pub struct AI {
     ai_actions: AiActions,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl AI {
     /// Returns an instance of an AI which takes control of one of the players in the game.
     ///
@@ -212,6 +216,7 @@ impl AI {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 async fn evaluate_action(
     game: &Game,
     action: &Action,
@@ -239,6 +244,7 @@ async fn evaluate_action(
     score * action_score * action_group_score
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Simulates the current game multiple times to the end and returns the average score for the given player relative the best opponent.
 ///
 /// # Panics
@@ -287,7 +293,7 @@ pub async fn get_average_score(
     score / iterations as f64
 }
 
-fn monte_carlo_score(
+pub(crate) fn monte_carlo_score(
     mut rng: Rng,
     player_index: usize,
     game_data: GameData,
@@ -379,7 +385,7 @@ fn choose_monte_carlo_action(
         .expect("index out of bounds")
 }
 
-fn forced_action(game: &Game) -> Action {
+pub(crate) fn forced_action(game: &Game) -> Action {
     if matches!(game.state, GameState::Movement(_)) {
         Action::Movement(MovementAction::Stop)
     } else {
@@ -387,7 +393,7 @@ fn forced_action(game: &Game) -> Action {
     }
 }
 
-fn get_actions(
+pub(crate) fn get_actions(
     ai_actions: &mut AiActions,
     game: &Game,
     active_missions: &ActiveMissions,
@@ -494,6 +500,7 @@ fn get_action_group_score(
     .powf(ACTION_SCORE_WEIGHTING)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Returns the win probability of each player in the game in the order listed in the game.
 ///
 /// # Panics
@@ -566,6 +573,7 @@ fn simulate_game(
     unreachable!("there should be a winner");
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Returns a score between 0 and 1 for the given action. with 0 being the worst possible action and 1 being the best.
 ///
 /// # Panics

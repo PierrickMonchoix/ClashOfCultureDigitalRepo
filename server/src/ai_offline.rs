@@ -12,6 +12,8 @@
 //! - [`Level::Hard`] looks further: for the most promising moves, it plays the rest of its
 //!   turn on a copy of the game (with the medium AI's choices) and keeps the move whose turn
 //!   ends in the best position.
+//! - [`Level::Expert`] is the Monte Carlo AI of [`crate::ai`], single threaded and time
+//!   boxed: it simulates many games to the end with random moves for every legal move.
 
 use crate::action::{Action, ActionType};
 use crate::ai_actions::AiActions;
@@ -31,7 +33,16 @@ pub enum Level {
     Easy,
     Medium,
     Hard,
+    Expert,
 }
+
+/// Expert AI: thinking time per decision, in milliseconds (wall clock: a slower device plays
+/// fewer simulated games in the same time).
+pub const EXPERT_THINK_MS: f64 = 8000.0;
+/// Expert AI: at most this many moves are simulated.
+const EXPERT_MAX_MOVES: usize = 40;
+/// Expert AI: evaluation rounds; after each, the worse half of the moves is dropped.
+const EXPERT_PRUNING_ROUNDS: usize = 3;
 
 /// Hard AI: moves explored to the end of the turn, and moves played in each exploration.
 const HARD_BRANCHES: usize = 4;
@@ -45,6 +56,8 @@ pub struct OfflineAi {
     max_candidates: Option<usize>,
     /// Position weights of the hard AI.
     pub weights: Weights,
+    /// Thinking time of the expert AI, per decision.
+    pub think_ms: f64,
     rng: Rng,
     actions: AiActions,
     missions: Option<ActiveMissions>,
@@ -60,6 +73,7 @@ impl OfflineAi {
             level,
             max_candidates: None,
             weights: Weights::MEDIUM,
+            think_ms: EXPERT_THINK_MS,
             rng,
             actions: AiActions::new(),
             missions: None,
@@ -96,7 +110,89 @@ impl OfflineAi {
                 }
                 best.map(|(_, action)| action)
             }
+            Level::Expert => self.monte_carlo(game, candidates),
         }
+    }
+
+    /// Expert AI: the Monte Carlo method of [`crate::ai`], single threaded and time boxed.
+    /// Every legal move is judged by simulating games to the end with random moves; after
+    /// each round the worse half is dropped, and the best average wins.
+    fn monte_carlo(&mut self, game: &Game, mut candidates: Vec<Action>) -> Option<Action> {
+        let player = self.player_index;
+        let start = now_ms();
+        // The original AI's move list (with unit missions), checked by the engine.
+        if let Some(missions) = &self.missions {
+            let all = crate::ai::get_actions(&mut self.actions, game, missions);
+            if !all.is_empty() {
+                candidates = all.into_iter().map(|(_, a)| a).collect();
+                candidates.extend(forced_actions(game));
+            }
+        }
+        let mut unique: Vec<Action> = Vec::new();
+        for action in candidates {
+            if !unique.contains(&action) {
+                unique.push(action);
+            }
+        }
+        // Only the most promising moves (medium AI's opinion) get simulated, so that slow
+        // devices still give each of them a few games within the time budget.
+        let mut moves: Vec<(Action, Game)> = self
+            .scored_moves(game, unique)
+            .into_iter()
+            .take(EXPERT_MAX_MOVES)
+            .map(|(_, action, after)| (action, after))
+            .collect();
+        if moves.len() <= 1 {
+            return moves.pop().map(|(a, _)| a);
+        }
+        let missions = self
+            .missions
+            .clone()
+            .unwrap_or_else(|| ActiveMissions::new(game, player, &mut self.rng, None));
+        let players_missions = missions.get_players_active_missions(game, &mut self.rng);
+
+        let mut scores = vec![0.0; moves.len()];
+        for round in 0..EXPERT_PRUNING_ROUNDS {
+            let remaining = self.think_ms - (now_ms() - start);
+            if remaining <= 0.0 && round > 0 {
+                break;
+            }
+            let per_move =
+                remaining.max(0.0) / moves.len() as f64 / (EXPERT_PRUNING_ROUNDS - round) as f64;
+            for (j, (_, after)) in moves.iter().enumerate() {
+                let move_start = now_ms();
+                let mut total = 0.0;
+                let mut runs = 0;
+                // At least one simulation per move and round, then as many as time allows.
+                while runs == 0 || now_ms() - move_start < per_move {
+                    self.rng.seed = self.rng.seed.wrapping_add(1);
+                    self.rng.next_seed();
+                    total += crate::ai::monte_carlo_score(
+                        self.rng.clone(),
+                        player,
+                        after.cloned_data(),
+                        players_missions.clone(),
+                        after.cache.clone(),
+                    );
+                    runs += 1;
+                }
+                scores[j] = utils::new_average(scores[j], total / f64::from(runs), round);
+            }
+            let median = utils::median(&scores);
+            let kept: Vec<bool> = scores.iter().map(|s| *s >= median).collect();
+            let mut k = kept.iter();
+            moves.retain(|_| *k.next().expect("same length"));
+            let mut k = kept.iter();
+            scores.retain(|_| *k.next().expect("same length"));
+            if moves.len() <= 1 {
+                break;
+            }
+        }
+        scores
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .map(|(i, _)| moves.swap_remove(i).0)
     }
 
     /// Legal moves with the position they lead to, best first.
@@ -126,6 +222,7 @@ impl OfflineAi {
             level: Level::Medium,
             max_candidates: Some(MAX_CANDIDATES_LOOKAHEAD),
             weights: Weights::MEDIUM,
+            think_ms: EXPERT_THINK_MS,
             rng: self.rng.clone(),
             actions: AiActions::new(),
             missions: self.missions.clone(),
@@ -202,7 +299,7 @@ impl OfflineAi {
         let mut ordered = Vec::new();
         let max = self.max_candidates.unwrap_or(match self.level {
             Level::Easy => MAX_CANDIDATES_EASY,
-            Level::Medium | Level::Hard => MAX_CANDIDATES_MEDIUM,
+            Level::Medium | Level::Hard | Level::Expert => MAX_CANDIDATES_MEDIUM,
         });
         while !groups.is_empty() && ordered.len() < max {
             let weights = vec![1.0; groups.len()];
@@ -338,6 +435,30 @@ fn play_turn(ai: &mut OfflineAi, mut game: Game) -> Game {
     game
 }
 
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_namespace = Date, js_name = now)]
+    fn date_now() -> f64;
+}
+
+/// Milliseconds from an arbitrary start (`std::time` is not available in the browser).
+fn now_ms() -> f64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        date_now()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        START
+            .get_or_init(std::time::Instant::now)
+            .elapsed()
+            .as_secs_f64()
+            * 1000.0
+    }
+}
+
 fn forced_actions(game: &Game) -> Vec<Action> {
     if matches!(game.state, GameState::Movement(_)) {
         vec![
@@ -376,7 +497,7 @@ mod wasm {
 
     #[wasm_bindgen(js_class = "OfflineAi")]
     impl WasmOfflineAi {
-        /// `level` is "easy", "medium" or "hard". `seed` should be random; it only drives the AI's
+        /// `level` is "easy", "medium", "hard" or "expert". `seed` should be random; it only drives the AI's
         /// own choices.
         #[wasm_bindgen(constructor)]
         #[must_use]
@@ -386,10 +507,17 @@ mod wasm {
                 "easy" => Level::Easy,
                 "medium" => Level::Medium,
                 "hard" => Level::Hard,
+                "expert" => Level::Expert,
                 // Not player-facing: only the app's own code chooses the level.
                 _ => panic!("Unknown AI level: {level}"),
             };
             WasmOfflineAi(OfflineAi::new(player, level, seed as u128))
+        }
+
+        /// Thinking time of the "expert" level per decision, in milliseconds (for tests).
+        #[wasm_bindgen(js_name = "setThinkMs")]
+        pub fn set_think_ms(&mut self, ms: f64) {
+            self.0.think_ms = ms;
         }
 
         /// Returns the AI's next move as JSON (the format `tryMove` accepts), or `undefined`

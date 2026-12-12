@@ -10,13 +10,19 @@ version jouable **sans serveur ni connexion**, contre une IA.
   enregistrée dans le `localStorage`, et l'interface d'origine (`viewer.html`) est inchangée.
 - `GameOptions::without_civilizations` (`server/src/game.rs`, `server/src/cache.rs`) : partie
   sans les règles des civilisations (jeu de base).
-- `server/src/ai_offline.rs` : les IA « Facile », « Moyen » et « Difficile », monothread, utilisables en
-  WebAssembly. Elles reprennent la génération de coups de l'IA Monte Carlo existante et
-  vérifient chaque coup avec le moteur avant de le jouer. La facile choisit au hasard ; la
-  moyenne joue chaque coup possible sur une copie de la partie et garde celui qui mène à la
-  meilleure position (points de victoire, villes, unités, avancées, ressources). La difficile
-  joue en plus la fin de son tour pour ses 4 meilleurs coups et garde celui qui finit le
-  tour dans la meilleure position (environ 2 victoires sur 3 contre la moyenne).
+- `server/src/ai_offline.rs` : les IA hors ligne, monothread, utilisables en WebAssembly. Elles
+  reprennent la génération de coups de l'IA Monte Carlo existante et vérifient chaque coup avec
+  le moteur avant de le jouer. Dans l'appli :
+  - « Facile » (niveau moteur `medium`) joue chaque coup possible sur une copie de la partie et
+    garde celui qui mène à la meilleure position (points de victoire, villes, unités, avancées,
+    ressources) ;
+  - « Moyen » (`hard`) joue en plus la fin de son tour pour ses 4 meilleurs coups et garde celui
+    qui finit le tour dans la meilleure position (environ 2 victoires sur 3 contre `medium`) ;
+  - « Difficile » (`expert`) est l'IA Monte Carlo du projet d'origine, en version monothread et
+    limitée en temps : ses coups (au plus 40, les plus prometteurs) sont joués jusqu'à la fin de la partie
+    autant de fois que possible en ~8 s, en éliminant la moitié la moins bonne à chaque tour
+    d'évaluation (4 victoires sur 4 contre `hard` avec 3 s de réflexion, +11 points en moyenne).
+  - `easy` (coups au hasard) existe encore dans le moteur mais n'est plus proposé.
 - `web-client/vite.offline.config.ts` : build statique (avec service worker pour le mode avion).
 - `mobile/` et `android/` : l'appli Android (Capacitor) qui embarque `web-client/dist-offline`.
   Capacitor a son propre `package.json` pour que celui de `web-client` reste identique au
@@ -38,5 +44,5 @@ npm run build:offline     # build statique dans dist-offline/
 APK (nécessite le SDK Android) : `cd mobile && npm ci && npx cap sync android && cd ../android && ./gradlew assembleRelease`
 
 Tests Rust de l'IA : `cargo test -p server --release --test ai_offline_tests`
-(dont un match moyenne contre facile)
+(les matchs entre niveaux sont marqués `#[ignore]` : `-- --ignored`)
 (`AI_GAMES=40` pour plus de parties).

@@ -1,4 +1,4 @@
-// Plays complete games with the easy AI in every seat through the WebAssembly engine,
+// Plays complete games with each AI level in every seat through the WebAssembly engine,
 // exactly as the offline app does: every move must be accepted by tryMove.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -16,13 +16,19 @@ for (const [players, level, options] of [
   [3, 'medium', random],
   [3, 'medium', chosenBase],
   [2, 'hard', random],
+  [2, 'expert', random],
 ]) {
   test(`${level} AI finishes a ${players}-player game (${JSON.stringify(options)})`, async () => {
     let state = await engine.init(players, [], options, '1234567890'.repeat(3) + players, {});
     // Barbarians and pirates are extra seats that can have to answer events too.
     const ais = new Map();
     const ai = (seat) => {
-      if (!ais.has(seat)) ais.set(seat, new engine.OfflineAi(seat, level, 1000 + seat));
+      if (!ais.has(seat)) {
+        const created = new engine.OfflineAi(seat, level, 1000 + seat);
+        // The app thinks seconds per decision; a few milliseconds keep this test short.
+        created.setThinkMs(20);
+        ais.set(seat, created);
+      }
       return ais.get(seat);
     };
     let moves = 0;
