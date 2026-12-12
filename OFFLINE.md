@@ -14,7 +14,11 @@ version jouable **sans serveur ni connexion**, contre une IA.
   moyenne joue chaque coup possible sur une copie de la partie et garde celui qui mène à la
   meilleure position (points de victoire, villes, unités, avancées, ressources).
 - `web-client/vite.offline.config.ts` : build statique (avec service worker pour le mode avion).
-- `.github/workflows/offline-pages.yml` : publication automatique sur GitHub Pages.
+- `mobile/` et `android/` : l'appli Android (Capacitor) qui embarque `web-client/dist-offline`.
+  Capacitor a son propre `package.json` pour que celui de `web-client` reste identique au
+  projet d'origine.
+- `.github/workflows/offline-pages.yml` : publication automatique sur GitHub Pages, avec
+  l'APK à `clash-of-cultures.apk`.
 
 ## Développement
 
@@ -26,6 +30,8 @@ npm run dev:offline       # http://127.0.0.1:8650
 npm run test:offline-ai   # parties complètes IA contre IA via le moteur WebAssembly
 npm run build:offline     # build statique dans dist-offline/
 ```
+
+APK (nécessite le SDK Android) : `cd mobile && npm ci && npx cap sync android && cd ../android && ./gradlew assembleRelease`
 
 Tests Rust de l'IA : `cargo test -p server --release --test ai_offline_tests`
 (dont un match moyenne contre facile)

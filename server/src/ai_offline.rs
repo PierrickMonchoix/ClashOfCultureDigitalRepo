@@ -224,14 +224,16 @@ mod wasm {
         /// `level` is "easy" or "medium". `seed` should be random; it only drives the AI's
         /// own choices.
         #[wasm_bindgen(constructor)]
-        pub fn new(player: usize, level: &str, seed: f64) -> Result<WasmOfflineAi, JsValue> {
+        #[must_use]
+        pub fn new(player: usize, level: &str, seed: f64) -> WasmOfflineAi {
             console_error_panic_hook::set_once();
             let level = match level {
                 "easy" => Level::Easy,
                 "medium" => Level::Medium,
-                _ => return Err(JsValue::from_str(&format!("Unknown AI level: {level}"))),
+                // Not player-facing: only the app's own code chooses the level.
+                _ => panic!("Unknown AI level: {level}"),
             };
-            Ok(WasmOfflineAi(OfflineAi::new(player, level, seed as u128)))
+            WasmOfflineAi(OfflineAi::new(player, level, seed as u128))
         }
 
         /// Returns the AI's next move as JSON (the format `tryMove` accepts), or `undefined`

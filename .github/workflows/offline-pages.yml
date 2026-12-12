@@ -49,10 +49,11 @@ jobs:
           java-version: 21
       - name: Build the Android APK
         run: |
+          npm ci
           npx cap sync android
           (cd ../android && ./gradlew --no-daemon assembleRelease)
-          cp ../android/app/build/outputs/apk/release/app-release.apk dist-offline/clash-of-cultures.apk
-        working-directory: web-client
+          cp ../android/app/build/outputs/apk/release/app-release.apk ../web-client/dist-offline/clash-of-cultures.apk
+        working-directory: mobile
       - uses: actions/upload-artifact@v4
         with:
           name: clash-of-cultures-apk

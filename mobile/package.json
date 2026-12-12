@@ -1,0 +1,13 @@
+{
+  "name": "clash-offline-mobile",
+  "private": true,
+  "description": "Capacitor wrapper of web-client/dist-offline (kept apart so web-client's lockfile stays identical to upstream).",
+  "scripts": {
+    "sync": "cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "9.2.0",
+    "@capacitor/cli": "9.2.0",
+    "@capacitor/core": "9.2.0"
+  }
+}
