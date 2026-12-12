@@ -251,6 +251,8 @@ start().catch((error) => {
   showError(`Le moteur n'a pas pu démarrer : ${String(error)}`);
 });
 
-if ('serviceWorker' in navigator && import.meta.env.PROD) {
+// The Android app already ships every file inside the APK: no service worker there.
+const insideAndroidApp = 'Capacitor' in window;
+if ('serviceWorker' in navigator && import.meta.env.PROD && !insideAndroidApp) {
   navigator.serviceWorker.register('./sw.js').catch((error) => console.warn('Service worker', error));
 }

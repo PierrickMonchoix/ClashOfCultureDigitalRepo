@@ -1,6 +1,7 @@
-name: Offline web app (GitHub Pages)
-# Builds the standalone offline version (engine + viewer + easy AI, no server)
-# and publishes it on GitHub Pages, so it can be played from any browser.
+name: Offline web app (GitHub Pages) and Android APK
+# Builds the standalone offline version (engine + viewer + easy AI, no server),
+# wraps it in an Android app with Capacitor, and publishes both on GitHub Pages:
+# the game at the site root, the APK at clash-of-cultures.apk.
 on:
   push:
     branches: [main]
@@ -42,6 +43,20 @@ jobs:
         working-directory: web-client
       - run: npm run build:offline
         working-directory: web-client
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Build the Android APK
+        run: |
+          npx cap sync android
+          (cd ../android && ./gradlew --no-daemon assembleRelease)
+          cp ../android/app/build/outputs/apk/release/app-release.apk dist-offline/clash-of-cultures.apk
+        working-directory: web-client
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clash-of-cultures-apk
+          path: web-client/dist-offline/clash-of-cultures.apk
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web-client/dist-offline

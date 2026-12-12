@@ -1,0 +1,8 @@
+{
+  "appId": "io.github.pierrickmonchoix.clashofcultures",
+  "appName": "Clash of Cultures",
+  "webDir": "dist-offline",
+  "android": {
+    "path": "../android"
+  }
+}
