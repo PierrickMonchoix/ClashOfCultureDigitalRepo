@@ -23,7 +23,11 @@
     "localization:check": "node scripts/extract-localization.mjs --check",
     "localization:extract": "node scripts/extract-localization.mjs",
     "tutorial:fixtures": "node scripts/build-tutorial-fixtures.mjs",
-    "test:exhausted-terrain": "npm run build && node scripts/exhausted-terrain-smoke.mjs"
+    "test:exhausted-terrain": "npm run build && node scripts/exhausted-terrain-smoke.mjs",
+    "dev:offline": "vite -c vite.offline.config.ts",
+    "build:offline": "vite build -c vite.offline.config.ts",
+    "preview:offline": "vite preview -c vite.offline.config.ts --port 8651",
+    "test:offline-ai": "node --test scripts/offline-ai.test.mjs"
   },
   "dependencies": {
     "@boardgamers/protocol": "0.11.0",

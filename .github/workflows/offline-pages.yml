@@ -1,0 +1,57 @@
+name: Offline web app (GitHub Pages)
+# Builds the standalone offline version (engine + viewer + easy AI, no server)
+# and publishes it on GitHub Pages, so it can be played from any browser.
+on:
+  push:
+    branches: [offline-app]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: offline-pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web-client/package-lock.json
+      - run: rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: offline-pages
+      - name: Install wasm-bindgen (must match Cargo.lock)
+        run: |
+          version=$(grep -A1 'name = "wasm-bindgen"$' Cargo.lock | sed -n 's/version = "\(.*\)"/\1/p')
+          cargo install wasm-bindgen-cli --version "$version" --locked
+      - run: npm ci
+        working-directory: web-client
+      - run: npm run build:bridge
+        working-directory: web-client
+      - name: Easy AI plays complete games through the WebAssembly engine
+        run: npm run test:offline-ai
+        working-directory: web-client
+      - run: npm run build:offline
+        working-directory: web-client
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web-client/dist-offline
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

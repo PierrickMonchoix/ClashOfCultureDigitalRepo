@@ -8,7 +8,7 @@ use crate::construct::{Construct, available_buildings, new_building_positions};
 use crate::content::custom_actions::{CustomAction, CustomActionType, SpecialAction};
 use crate::content::persistent_events::{
     EventResponse, HandCardsRequest, MultiRequest, PersistentEventRequest, PersistentEventState,
-    PositionRequest, SelectedStructure, is_selected_structures_valid,
+    PersistentEventType, PositionRequest, SelectedStructure, is_selected_structures_valid,
 };
 use crate::cultural_influence::{
     InfluenceCultureAttempt, available_influence_actions, available_influence_culture,
@@ -613,9 +613,14 @@ fn responses(event: &PersistentEventState, player: &Player, game: &Game) -> Vec<
         }
         PersistentEventRequest::ChangeGovernment => change_government(player, game),
         PersistentEventRequest::ExploreResolution => {
+            // Only the block's own rotation or the opposite one are legal.
+            let base = match &event.event_type {
+                PersistentEventType::ExploreResolution(r) => r.block.position.rotation,
+                _ => 0,
+            };
             vec![
-                EventResponse::ExploreResolution(0),
-                EventResponse::ExploreResolution(3),
+                EventResponse::ExploreResolution(base),
+                EventResponse::ExploreResolution((base + 3) % 6),
             ]
         }
     }

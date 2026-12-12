@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#233d35" />
+    <title>Clash of Cultures — hors ligne</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #f7f3e8;
+      }
+      body {
+        display: flex;
+        flex-direction: column;
+        font-family: system-ui, sans-serif;
+      }
+      #bar {
+        min-height: 36px;
+        background: #233d35;
+        color: #e4e8d9;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 0 10px;
+        padding-top: env(safe-area-inset-top);
+        font-size: 12px;
+      }
+      #bar strong {
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      #bar button {
+        font: inherit;
+        background: #ffffff18;
+        color: #e4e8d9;
+        border: 1px solid #ffffff30;
+        padding: 4px 10px;
+        border-radius: 4px;
+        cursor: pointer;
+      }
+      #status {
+        margin-left: auto;
+        opacity: 0.85;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      #status.thinking::before {
+        content: '';
+        display: inline-block;
+        width: 8px;
+        height: 8px;
+        margin-right: 6px;
+        border-radius: 50%;
+        background: #e9c46a;
+        animation: pulse 1s infinite alternate;
+      }
+      @keyframes pulse {
+        from { opacity: 0.3; }
+        to { opacity: 1; }
+      }
+      iframe {
+        display: block;
+        width: 100%;
+        flex: 1;
+        min-height: 0;
+        border: 0;
+      }
+      #error {
+        position: fixed;
+        top: 46px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: #fff0de;
+        color: #a44f2e;
+        z-index: 10;
+        padding: 10px 12px;
+        font-size: 12px;
+        border: 1px solid #ca9d66;
+        border-radius: 5px;
+        max-width: 90vw;
+      }
+      #error:empty {
+        display: none;
+      }
+      dialog {
+        border: 0;
+        border-radius: 10px;
+        padding: 20px;
+        max-width: 340px;
+        width: calc(100vw - 60px);
+        background: #fbf8f0;
+        color: #233d35;
+        box-shadow: 0 10px 40px #0005;
+      }
+      dialog::backdrop {
+        background: #0006;
+      }
+      dialog h2 {
+        margin: 0 0 14px;
+        font-size: 18px;
+      }
+      dialog label {
+        display: block;
+        font-size: 13px;
+        font-weight: 600;
+        margin: 12px 0 4px;
+      }
+      dialog select {
+        width: 100%;
+        font-size: 15px;
+        padding: 6px;
+        border-radius: 5px;
+        border: 1px solid #b9b19c;
+        background: white;
+      }
+      dialog .actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-top: 20px;
+      }
+      dialog button {
+        font-size: 15px;
+        padding: 8px 14px;
+        border-radius: 6px;
+        border: 1px solid #233d35;
+        background: white;
+        color: #233d35;
+        cursor: pointer;
+      }
+      dialog button.primary {
+        background: #233d35;
+        color: white;
+      }
+      dialog .hint {
+        font-size: 12px;
+        opacity: 0.75;
+        margin: 6px 0 0;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="bar">
+      <strong>Clash of Cultures</strong>
+      <button id="new-game" type="button">Nouvelle partie</button>
+      <span id="status">Chargement du moteur…</span>
+    </div>
+    <div id="error" role="alert"></div>
+    <iframe title="Clash of Cultures" src="./viewer.html"></iframe>
+
+    <dialog id="setup">
+      <form method="dialog">
+        <h2>Nouvelle partie</h2>
+        <label for="players">Nombre de joueurs</label>
+        <select id="players">
+          <option value="2" selected>2 (toi + 1 IA)</option>
+          <option value="3">3 (toi + 2 IA)</option>
+          <option value="4">4 (toi + 3 IA)</option>
+        </select>
+        <label for="difficulty">Difficulté de l'IA</label>
+        <select id="difficulty">
+          <option value="easy" selected>Facile</option>
+          <option value="medium" disabled>Moyen (bientôt)</option>
+          <option value="hard" disabled>Difficile (bientôt)</option>
+        </select>
+        <label for="civilization">Civilisations</label>
+        <select id="civilization">
+          <option value="Random" selected>Aléatoires</option>
+          <option value="ChooseCivilization" disabled>Au choix (bientôt)</option>
+        </select>
+        <p class="hint">La partie en cours sera remplacée. Tout est enregistré sur cet appareil.</p>
+        <div class="actions">
+          <button value="cancel" type="submit">Annuler</button>
+          <button value="start" type="submit" class="primary">Jouer</button>
+        </div>
+      </form>
+    </dialog>
+    <script type="module" src="/src/offline/host.ts"></script>
+  </body>
+</html>

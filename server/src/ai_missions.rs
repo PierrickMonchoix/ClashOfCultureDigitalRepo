@@ -1,10 +1,14 @@
 use std::{mem, time::Duration, vec};
 
+#[cfg(not(target_arch = "wasm32"))]
 use tokio::runtime::Runtime;
 
 use crate::advance::Advance;
+#[cfg(target_arch = "wasm32")]
+const ACTION_SCORE_WEIGHTING: f64 = 0.0;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::ai::{self, ACTION_SCORE_WEIGHTING};
 use crate::{
-    ai::{self, ACTION_SCORE_WEIGHTING},
     barbarians,
     game::Game,
     map::Terrain,
@@ -81,6 +85,22 @@ impl ActiveMissions {
                 );
                 continue;
             }
+            // Monte Carlo mission evaluation needs native threads; the WebAssembly
+            // build (offline web/Android app) always uses the weighted heuristic.
+            #[cfg(target_arch = "wasm32")]
+            let mission = {
+                let weightings = missions
+                    .iter()
+                    .map(|mission| mission.priority(game, self).powf(ACTION_SCORE_WEIGHTING))
+                    .collect::<Vec<f64>>();
+                let _ = monte_carlo_evaluation;
+                let mission_index = utils::weighted_random_selection(&weightings, rng);
+                missions
+                    .into_iter()
+                    .nth(mission_index)
+                    .expect("index out of bounds")
+            };
+            #[cfg(not(target_arch = "wasm32"))]
             let mission = if let Some((evaluation_time, difficulty)) = monte_carlo_evaluation {
                 let runtime = Runtime::new().expect("failed to create runtime");
                 runtime.block_on(self.decide_mission(
@@ -353,6 +373,7 @@ impl ActiveMissions {
         missions
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     async fn decide_mission(
         &self,
         game: &Game,
