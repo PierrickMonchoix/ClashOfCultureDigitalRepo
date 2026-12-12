@@ -5,7 +5,7 @@ version jouable **sans serveur ni connexion**, contre une IA.
 
 ## Ce qui change par rapport au projet d'origine
 
-- `web-client/offline.html` et `web-client/src/offline/` : un hôte local qui remplace le
+- `web-client/offline.html` et `web-client/offline-app/` : un hôte local qui remplace le
   serveur boardgamers. Le moteur Rust (WebAssembly) tourne dans le navigateur, la partie est
   enregistrée dans le `localStorage`, et l'interface d'origine (`viewer.html`) est inchangée.
 - `server/src/ai_easy.rs` : l'IA « Facile », monothread, utilisable en WebAssembly. Elle

@@ -11,8 +11,8 @@ import initWasm, {
   playerSettings,
   setPlayerSettings,
   ended,
-} from '../../.bridge/server.js';
-import wasmUrl from '../../.bridge/server_bg.wasm?url&no-inline';
+} from '../.bridge/server.js';
+import wasmUrl from '../.bridge/server_bg.wasm?url&no-inline';
 import { AiClient } from './ai-client';
 import { loadSave, writeSave, type OfflineSave, type Difficulty } from './save';
 

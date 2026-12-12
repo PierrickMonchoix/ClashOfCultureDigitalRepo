@@ -1,5 +1,5 @@
 // Runs the AI in its own WebAssembly instance, so thinking never freezes the board.
-import init, { EasyAi } from '../../.bridge/server.js';
+import init, { EasyAi } from '../.bridge/server.js';
 
 let ready: Promise<unknown> | undefined;
 const players = new Map<number, EasyAi>();
