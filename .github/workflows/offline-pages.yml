@@ -3,7 +3,7 @@ name: Offline web app (GitHub Pages)
 # and publishes it on GitHub Pages, so it can be played from any browser.
 on:
   push:
-    branches: [main, offline-app]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
