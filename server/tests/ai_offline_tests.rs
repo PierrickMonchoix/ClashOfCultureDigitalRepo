@@ -55,9 +55,18 @@ fn play_with(seed: u128, levels: &[Level], options: GameOptions) -> Result {
     }
     if game.options.without_civilizations {
         for p in game.players.iter().filter(|p| p.is_human()) {
-            assert!(p.special_advances.is_empty(), "special advance without civilizations");
-            assert!(p.recruited_leaders.is_empty(), "leader without civilizations");
-            assert!(p.available_leaders.is_empty(), "leader without civilizations");
+            assert!(
+                p.special_advances.is_empty(),
+                "special advance without civilizations"
+            );
+            assert!(
+                p.recruited_leaders.is_empty(),
+                "leader without civilizations"
+            );
+            assert!(
+                p.available_leaders.is_empty(),
+                "leader without civilizations"
+            );
         }
     }
     let scores = game
