@@ -14,12 +14,14 @@
 //!   ends in the best position.
 //! - [`Level::Expert`] is the Monte Carlo AI of [`crate::ai`], single threaded and time
 //!   boxed: it simulates many games to the end with random moves for every legal move.
+//! - [`Level::Master`] is the same search with more time, whose simulations stop after a
+//!   hundred moves and score the position (points and what produces them) instead.
 
 use crate::action::{Action, ActionType};
 use crate::ai_actions::AiActions;
 use crate::ai_missions::ActiveMissions;
 use crate::city::MoodState;
-use crate::game::{Game, GameState};
+use crate::game::{Game, GameContext, GameState};
 use crate::movement::MovementAction;
 use crate::playing_actions::{PlayingAction, PlayingActionType};
 use crate::utils::{self, Rng};
@@ -34,6 +36,7 @@ pub enum Level {
     Medium,
     Hard,
     Expert,
+    Master,
 }
 
 /// Expert AI: thinking time per decision, in milliseconds (wall clock: a slower device plays
@@ -43,6 +46,48 @@ pub const EXPERT_THINK_MS: f64 = 8000.0;
 const EXPERT_MAX_MOVES: usize = 40;
 /// Expert AI: evaluation rounds; after each, the worse half of the moves is dropped.
 const EXPERT_PRUNING_ROUNDS: usize = 3;
+
+/// Master AI: thinking time per decision, in milliseconds.
+pub const MASTER_THINK_MS: f64 = 20000.0;
+/// Master AI: moves played in each simulation before the position is scored.
+const MASTER_HORIZON: usize = 100;
+
+/// Search settings of the Monte Carlo AIs (expert and master).
+#[derive(Clone, Debug)]
+pub struct Search {
+    /// Thinking time per decision, in milliseconds (wall clock).
+    pub think_ms: f64,
+    /// At most this many moves are simulated (the most promising ones).
+    pub max_moves: usize,
+    /// Evaluation rounds; after each, the worse half of the moves is dropped.
+    pub rounds: usize,
+    /// `None`: simulated games are played to the end and scored by victory points.
+    /// `Some(n)`: they stop after `n` moves and the position is scored by [`strength`].
+    pub horizon: Option<usize>,
+    /// Same random choices for every move in a round (fairer comparison).
+    pub common_seeds: bool,
+}
+
+impl Search {
+    pub const EXPERT: Search = Search {
+        think_ms: EXPERT_THINK_MS,
+        max_moves: EXPERT_MAX_MOVES,
+        rounds: EXPERT_PRUNING_ROUNDS,
+        horizon: None,
+        common_seeds: false,
+    };
+    /// Simulations stopped after 100 moves (about 4 rounds of a 2-player game) are cheaper
+    /// and less noisy than complete games. With 2.5 times the expert's time (accelerated
+    /// games: 1 s against 0.4 s), it won 14 of 16 games against the expert, 1 draw, +7 points
+    /// on average (more time with complete games: 11 of 12, +5 points).
+    pub const MASTER: Search = Search {
+        think_ms: MASTER_THINK_MS,
+        max_moves: EXPERT_MAX_MOVES,
+        rounds: EXPERT_PRUNING_ROUNDS,
+        horizon: Some(MASTER_HORIZON),
+        common_seeds: false,
+    };
+}
 
 /// Hard AI: moves explored to the end of the turn, and moves played in each exploration.
 const HARD_BRANCHES: usize = 4;
@@ -56,8 +101,8 @@ pub struct OfflineAi {
     max_candidates: Option<usize>,
     /// Position weights of the hard AI.
     pub weights: Weights,
-    /// Thinking time of the expert AI, per decision.
-    pub think_ms: f64,
+    /// Monte Carlo settings (expert and master AIs).
+    pub search: Search,
     rng: Rng,
     actions: AiActions,
     missions: Option<ActiveMissions>,
@@ -73,7 +118,11 @@ impl OfflineAi {
             level,
             max_candidates: None,
             weights: Weights::MEDIUM,
-            think_ms: EXPERT_THINK_MS,
+            search: if level == Level::Master {
+                Search::MASTER
+            } else {
+                Search::EXPERT
+            },
             rng,
             actions: AiActions::new(),
             missions: None,
@@ -110,7 +159,7 @@ impl OfflineAi {
                 }
                 best.map(|(_, action)| action)
             }
-            Level::Expert => self.monte_carlo(game, candidates),
+            Level::Expert | Level::Master => self.monte_carlo(game, candidates),
         }
     }
 
@@ -139,7 +188,7 @@ impl OfflineAi {
         let mut moves: Vec<(Action, Game)> = self
             .scored_moves(game, unique)
             .into_iter()
-            .take(EXPERT_MAX_MOVES)
+            .take(self.search.max_moves)
             .map(|(_, action, after)| (action, after))
             .collect();
         if moves.len() <= 1 {
@@ -151,15 +200,19 @@ impl OfflineAi {
             .unwrap_or_else(|| ActiveMissions::new(game, player, &mut self.rng, None));
         let players_missions = missions.get_players_active_missions(game, &mut self.rng);
 
+        let search = self.search.clone();
         let mut scores = vec![0.0; moves.len()];
-        for round in 0..EXPERT_PRUNING_ROUNDS {
-            let remaining = self.think_ms - (now_ms() - start);
+        for round in 0..search.rounds {
+            let remaining = search.think_ms - (now_ms() - start);
             if remaining <= 0.0 && round > 0 {
                 break;
             }
-            let per_move =
-                remaining.max(0.0) / moves.len() as f64 / (EXPERT_PRUNING_ROUNDS - round) as f64;
+            let per_move = remaining.max(0.0) / moves.len() as f64 / (search.rounds - round) as f64;
+            let round_seed = self.rng.seed;
             for (j, (_, after)) in moves.iter().enumerate() {
+                if search.common_seeds {
+                    self.rng.seed = round_seed;
+                }
                 let move_start = now_ms();
                 let mut total = 0.0;
                 let mut runs = 0;
@@ -167,12 +220,12 @@ impl OfflineAi {
                 while runs == 0 || now_ms() - move_start < per_move {
                     self.rng.seed = self.rng.seed.wrapping_add(1);
                     self.rng.next_seed();
-                    total += crate::ai::monte_carlo_score(
+                    total += rollout_score(
                         self.rng.clone(),
                         player,
-                        after.cloned_data(),
+                        after,
                         players_missions.clone(),
-                        after.cache.clone(),
+                        search.horizon,
                     );
                     runs += 1;
                 }
@@ -222,7 +275,7 @@ impl OfflineAi {
             level: Level::Medium,
             max_candidates: Some(MAX_CANDIDATES_LOOKAHEAD),
             weights: Weights::MEDIUM,
-            think_ms: EXPERT_THINK_MS,
+            search: Search::EXPERT,
             rng: self.rng.clone(),
             actions: AiActions::new(),
             missions: self.missions.clone(),
@@ -299,7 +352,7 @@ impl OfflineAi {
         let mut ordered = Vec::new();
         let max = self.max_candidates.unwrap_or(match self.level {
             Level::Easy => MAX_CANDIDATES_EASY,
-            Level::Medium | Level::Hard | Level::Expert => MAX_CANDIDATES_MEDIUM,
+            Level::Medium | Level::Hard | Level::Expert | Level::Master => MAX_CANDIDATES_MEDIUM,
         });
         while !groups.is_empty() && ordered.len() < max {
             let weights = vec![1.0; groups.len()];
@@ -413,6 +466,65 @@ pub fn evaluate_with(game: &Game, player: usize, w: &Weights) -> f64 {
     score - best_opponent * w.opponent_victory_point
 }
 
+/// A simulated game that has not ended after this many moves is scored as it stands (the
+/// random moves of [`crate::ai`]'s simulations can loop forever in rare positions).
+const ROLLOUT_MAX_MOVES: usize = 3000;
+
+/// Plays random moves (the Monte Carlo rollout policy of [`crate::ai`]) for every player,
+/// until the game ends or for `horizon` moves. A finished game is scored like
+/// [`crate::ai`] does: `player`'s points minus the best opponent's. Otherwise, by how much
+/// stronger `player` is than the best opponent, see [`strength`].
+fn rollout_score(
+    mut rng: Rng,
+    player: usize,
+    after: &Game,
+    mut missions: Vec<ActiveMissions>,
+    horizon: Option<usize>,
+) -> f64 {
+    let mut game = Game::from_data(after.cloned_data(), after.cache.clone(), GameContext::AI);
+    let mut ai = AiActions::new();
+    for _ in 0..horizon.unwrap_or(ROLLOUT_MAX_MOVES) {
+        if matches!(game.state, GameState::Finished) {
+            break;
+        }
+        let current = game.active_player();
+        if crate::ai::can_move(&game, current) {
+            missions[current].update(&game, &mut rng, None);
+        }
+        let action =
+            crate::ai::choose_monte_carlo_action(&mut ai, &game, &mut rng, &missions[current]);
+        game = crate::action::execute_action(game, action, current);
+    }
+    if horizon.is_none() {
+        let points = |p: &crate::player::Player| f64::from(p.victory_points(&game));
+        let best_opponent = game
+            .players
+            .iter()
+            .filter(|o| o.index != player)
+            .map(points)
+            .fold(0.0, f64::max);
+        return points(&game.players[player]) - best_opponent;
+    }
+    let best_opponent = game
+        .players
+        .iter()
+        .filter(|o| o.index != player && o.is_human())
+        .map(|o| strength(&game, o.index))
+        .fold(f64::MIN, f64::max);
+    strength(&game, player) - best_opponent
+}
+
+/// How strong `player` is, in victory points: points scored, plus what produces them
+/// (the medium AI's weights, divided by the weight of a point).
+#[must_use]
+pub fn strength(game: &Game, player: usize) -> f64 {
+    let w = Weights {
+        opponent_victory_point: 0.0,
+        ..Weights::MEDIUM
+    };
+    evaluate_with(game, player, &w) / w.victory_point
+}
+
 /// Plays `ai`'s moves until its turn (or the round) ends, at most `HARD_TURN_DEPTH` moves.
 fn play_turn(ai: &mut OfflineAi, mut game: Game) -> Game {
     let player = ai.player_index;
@@ -508,16 +620,18 @@ mod wasm {
                 "medium" => Level::Medium,
                 "hard" => Level::Hard,
                 "expert" => Level::Expert,
+                "master" => Level::Master,
                 // Not player-facing: only the app's own code chooses the level.
                 _ => panic!("Unknown AI level: {level}"),
             };
             WasmOfflineAi(OfflineAi::new(player, level, seed as u128))
         }
 
-        /// Thinking time of the "expert" level per decision, in milliseconds (for tests).
+        /// Thinking time of the "expert" and "master" levels per decision, in milliseconds
+        /// (for tests).
         #[wasm_bindgen(js_name = "setThinkMs")]
         pub fn set_think_ms(&mut self, ms: f64) {
-            self.0.think_ms = ms;
+            self.0.search.think_ms = ms;
         }
 
         /// Returns the AI's next move as JSON (the format `tryMove` accepts), or `undefined`

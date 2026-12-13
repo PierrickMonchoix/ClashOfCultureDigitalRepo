@@ -1,5 +1,5 @@
 #![cfg(not(target_arch = "wasm32"))]
-use server::ai_offline::{Level, OfflineAi, Weights};
+use server::ai_offline::{Level, OfflineAi, Search, Weights};
 use server::game::{CivSetupOption, GameOptions, GameState};
 use server::game_setup::{GameSetupBuilder, setup_game};
 use std::sync::Mutex;
@@ -53,7 +53,15 @@ fn play_tuned(
     }
     if let Some(ms) = std::env::var("EXPERT_MS").ok().and_then(|s| s.parse().ok()) {
         for ai in ais.iter_mut().filter(|ai| ai.level == Level::Expert) {
-            ai.think_ms = ms;
+            ai.search.think_ms = ms;
+        }
+    }
+    if let Some(search) = std::env::var("MASTER_SEARCH")
+        .ok()
+        .map(|s| parse_search(&s))
+    {
+        for ai in ais.iter_mut().filter(|ai| ai.level == Level::Master) {
+            ai.search = search.clone();
         }
     }
     let mut moves = 0;
@@ -98,6 +106,21 @@ fn play_tuned(
         moves,
         scores,
         slowest,
+    }
+}
+
+/// "think_ms,max_moves,rounds,horizon,common_seeds" (horizon 0: games played to the end).
+fn parse_search(s: &str) -> Search {
+    let v: Vec<f64> = s
+        .split(',')
+        .map(|x| x.trim().parse().expect("number"))
+        .collect();
+    Search {
+        think_ms: v[0],
+        max_moves: v[1] as usize,
+        rounds: v[2] as usize,
+        horizon: (v[3] > 0.0).then_some(v[3] as usize),
+        common_seeds: v[4] > 0.0,
     }
 }
 
@@ -362,4 +385,55 @@ fn monte_carlo_vs_hard() {
         let hs = game.players[1 - mc_seat].victory_points(&game);
         println!("game {seed}: monte carlo {mcs} vs hard {hs}, slowest {slowest:?}");
     }
+}
+
+/// The master AI must beat the expert one most of the time. Very slow (20 s per master
+/// decision): run on demand with shorter thinking times in the same ratio, for example
+/// `EXPERT_MS=800 MASTER_SEARCH=2000,40,3,0,0` (see `parse_search`). `AI_SEED` shifts the
+/// games, to play new ones.
+#[test]
+#[ignore = "slow, statistical: run on demand"]
+fn master_ai_beats_expert_ai() {
+    let n: u128 = std::env::var("AI_GAMES")
+        .ok()
+        .and_then(|g| g.parse().ok())
+        .unwrap_or(4);
+    let offset: u128 = std::env::var("AI_SEED")
+        .ok()
+        .and_then(|g| g.parse().ok())
+        .unwrap_or(0);
+    let results = std::thread::scope(|scope| {
+        let handles = (1..=n)
+            .map(|seed| {
+                scope.spawn(move || {
+                    let master_seat = (seed % 2) as usize;
+                    let mut levels = vec![Level::Expert; 2];
+                    levels[master_seat] = Level::Master;
+                    let start = Instant::now();
+                    let r = play(900 + offset + seed, &levels);
+                    let line = format!(
+                        "game {seed}: master {} vs expert {}, {} moves, slowest move {:?}, {:?}",
+                        r.scores[master_seat],
+                        r.scores[1 - master_seat],
+                        r.moves,
+                        r.slowest,
+                        start.elapsed()
+                    );
+                    println!("{line}");
+                    (r.scores[master_seat], r.scores[1 - master_seat])
+                })
+            })
+            .collect::<Vec<_>>();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    let wins = results.iter().filter(|(m, e)| m > e).count();
+    let margin: f32 = results.iter().map(|(m, e)| m - e).sum();
+    println!(
+        "master won {wins}/{n}, average margin {:.1}",
+        margin / n as f32
+    );
+    assert!(wins * 2 > n as usize, "master won only {wins} of {n} games");
 }
