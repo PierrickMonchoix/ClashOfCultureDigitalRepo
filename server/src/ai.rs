@@ -293,7 +293,7 @@ pub async fn get_average_score(
     score / iterations as f64
 }
 
-pub(crate) fn monte_carlo_score(
+fn monte_carlo_score(
     mut rng: Rng,
     player_index: usize,
     game_data: GameData,
@@ -344,7 +344,7 @@ fn monte_carlo_run(
     }
 }
 
-fn choose_monte_carlo_action(
+pub(crate) fn choose_monte_carlo_action(
     ai_actions: &mut AiActions,
     game: &Game,
     rng: &mut Rng,
@@ -432,7 +432,7 @@ fn get_action_groups(
     actions
 }
 
-fn can_move(game: &Game, player_index: usize) -> bool {
+pub(crate) fn can_move(game: &Game, player_index: usize) -> bool {
     PlayingActionType::MoveUnits
         .is_available(game, player_index)
         .is_ok()

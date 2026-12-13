@@ -22,6 +22,13 @@ version jouable **sans serveur ni connexion**, contre une IA.
     limitée en temps : ses coups (au plus 40, les plus prometteurs) sont joués jusqu'à la fin de la partie
     autant de fois que possible en ~8 s, en éliminant la moitié la moins bonne à chaque tour
     d'évaluation (4 victoires sur 4 contre `hard` avec 3 s de réflexion, +11 points en moyenne).
+  - « Très difficile » (`master`) est la même recherche avec ~20 s par décision, dont les
+    parties simulées s'arrêtent après 100 coups (environ 4 tours à 2 joueurs) et sont jugées
+    sur la position (points de victoire et ce qui en produit) : plus de simulations, moins
+    de hasard. 14 victoires, 1 nul et 1 défaite sur 16 parties contre `expert` (temps de
+    réflexion réduits dans le même rapport : 1 s contre 0,4 s), +7 points en moyenne.
+  - Les parties simulées de `expert` sont arrêtées après 3 000 coups : celles de l'IA
+    d'origine pouvaient tourner sans fin dans de rares positions (l'IA ne répondait plus).
   - `easy` (coups au hasard) existe encore dans le moteur mais n'est plus proposé.
 - `web-client/vite.offline.config.ts` : build statique (avec service worker pour le mode avion).
 - `mobile/` et `android/` : l'appli Android (Capacitor) qui embarque `web-client/dist-offline`.
@@ -46,3 +53,6 @@ APK (nécessite le SDK Android) : `cd mobile && npm ci && npx cap sync android &
 Tests Rust de l'IA : `cargo test -p server --release --test ai_offline_tests`
 (les matchs entre niveaux sont marqués `#[ignore]` : `-- --ignored`)
 (`AI_GAMES=40` pour plus de parties).
+Match « Très difficile » contre « Difficile » en temps réduits :
+`EXPERT_MS=400 MASTER_SEARCH=1000,40,3,100,0 AI_GAMES=4 cargo test -p server --release --test ai_offline_tests master_ai -- --ignored --nocapture`
+(`AI_SEED=4` pour d'autres parties).
