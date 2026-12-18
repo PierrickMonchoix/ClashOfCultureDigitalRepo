@@ -37,6 +37,8 @@ version jouable **sans serveur ni connexion**, contre une IA.
 - `.github/workflows/offline-pages.yml` : publication automatique sur GitHub Pages, avec
   l'APK à `clash-of-cultures.apk`.
 
+Fonctionnement détaillé de chaque IA : [IA.md](IA.md).
+
 ## Développement
 
 ```sh
