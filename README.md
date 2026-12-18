@@ -1,3 +1,7 @@
+# Clash of Cultures – version hors ligne
+
+**[▶ Jouer dans le navigateur](https://pierrickmonchoix.github.io/ClashOfCultureDigitalRepo/)** · **[📱 Télécharger l'APK Android](https://github.com/PierrickMonchoix/ClashOfCultureDigitalRepo/releases/latest/download/clash-of-cultures.apk)** · [Toutes les versions](https://github.com/PierrickMonchoix/ClashOfCultureDigitalRepo/releases)
+
 # clash
 
 ![Lines of code](https://img.shields.io/tokei/lines/github/boardgamers/clash)
