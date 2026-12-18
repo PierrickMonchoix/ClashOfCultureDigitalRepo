@@ -2,6 +2,7 @@ name: Offline web app (GitHub Pages) and Android APK
 # Builds the standalone offline version (engine + viewer + easy AI, no server),
 # wraps it in an Android app with Capacitor, and publishes both on GitHub Pages:
 # the game at the site root, the APK at clash-of-cultures.apk.
+# The APK is also attached to the GitHub release "latest", replaced on each push.
 on:
   push:
     branches: [main]
@@ -71,3 +72,29 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: clash-of-cultures-apk
+      - name: Replace the "latest" release with the new APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          cat > notes.md <<'NOTES'
+          **▶ Jouer dans le navigateur : https://pierrickmonchoix.github.io/ClashOfCultureDigitalRepo/**
+
+          📱 Android : téléchargez `clash-of-cultures.apk` ci-dessous et installez-le (autoriser les sources inconnues). Fonctionne hors ligne.
+          NOTES
+          gh release create latest clash-of-cultures.apk \
+            --target "${{ github.sha }}" \
+            --title "Dernière version ($(date -u +%Y-%m-%d), ${GITHUB_SHA::7})" \
+            --notes-file notes.md \
+            --latest
