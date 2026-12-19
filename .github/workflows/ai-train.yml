@@ -24,7 +24,8 @@ on:
       - "training/**"
 
 permissions:
-  contents: read
+  # contents: write only to publish the model on the ai-model branch (below).
+  contents: write
   actions: read
 
 jobs:
@@ -65,3 +66,15 @@ jobs:
           name: ai-model
           path: model
           retention-days: 90
+      # The model and its report on their own branch, so that it can be fetched with git
+      # and copied into server/assets (artifacts need a browser or the API).
+      - name: Publish the model on the ai-model branch
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          cd model
+          git init -q -b ai-model
+          git add .
+          git -c user.name="github-actions[bot]" -c user.email="41898283+github-actions[bot]@users.noreply.github.com" \
+            commit -qm "AI model from run ${{ github.run_id }} (${{ github.sha }})"
+          git push -qf "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}" ai-model
