@@ -16,10 +16,14 @@
 //!   boxed: it simulates many games to the end with random moves for every legal move.
 //! - [`Level::Master`] is the same search with more time, whose simulations stop after a
 //!   hundred moves and score the position (points and what produces them) instead.
+//! - [`Level::Neural`] is the same search again, with short simulations whose final
+//!   position is judged by a neural network trained on AI games ([`crate::ai_net`]): the
+//!   probability of winning the game, instead of the points of the moment.
 
 use crate::action::{Action, ActionType};
 use crate::ai_actions::AiActions;
 use crate::ai_missions::ActiveMissions;
+use crate::ai_net::ValueNet;
 use crate::city::MoodState;
 use crate::game::{Game, GameContext, GameState};
 use crate::movement::MovementAction;
@@ -37,6 +41,7 @@ pub enum Level {
     Hard,
     Expert,
     Master,
+    Neural,
 }
 
 /// Expert AI: thinking time per decision, in milliseconds (wall clock: a slower device plays
@@ -52,7 +57,22 @@ pub const MASTER_THINK_MS: f64 = 20000.0;
 /// Master AI: moves played in each simulation before the position is scored.
 const MASTER_HORIZON: usize = 100;
 
-/// Search settings of the Monte Carlo AIs (expert and master).
+/// Neural AI: thinking time per decision, in milliseconds.
+pub const NEURAL_THINK_MS: f64 = 5000.0;
+/// Neural AI: moves played in each simulation before the network judges the position.
+const NEURAL_HORIZON: usize = 20;
+
+/// How the Monte Carlo AIs judge the position where a simulation stops.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Judge {
+    /// Points and what produces them ([`strength`]).
+    Strength,
+    /// Probability of winning, by the neural network (falls back to [`Judge::Strength`]
+    /// if the network does not fit the rules content).
+    Network,
+}
+
+/// Search settings of the Monte Carlo AIs (expert, master and neural).
 #[derive(Clone, Debug)]
 pub struct Search {
     /// Thinking time per decision, in milliseconds (wall clock).
@@ -66,6 +86,8 @@ pub struct Search {
     pub horizon: Option<usize>,
     /// Same random choices for every move in a round (fairer comparison).
     pub common_seeds: bool,
+    /// How a simulation's final position is judged (when `horizon` is set).
+    pub judge: Judge,
 }
 
 impl Search {
@@ -75,6 +97,7 @@ impl Search {
         rounds: EXPERT_PRUNING_ROUNDS,
         horizon: None,
         common_seeds: false,
+        judge: Judge::Strength,
     };
     /// Simulations stopped after 100 moves (about 4 rounds of a 2-player game) are cheaper
     /// and less noisy than complete games. With 2.5 times the expert's time (accelerated
@@ -86,6 +109,17 @@ impl Search {
         rounds: EXPERT_PRUNING_ROUNDS,
         horizon: Some(MASTER_HORIZON),
         common_seeds: false,
+        judge: Judge::Strength,
+    };
+    /// Simulations of 20 moves judged by the network: a position judged by the network is
+    /// worth many random games, so a quarter of the master's time is enough.
+    pub const NEURAL: Search = Search {
+        think_ms: NEURAL_THINK_MS,
+        max_moves: EXPERT_MAX_MOVES,
+        rounds: EXPERT_PRUNING_ROUNDS,
+        horizon: Some(NEURAL_HORIZON),
+        common_seeds: false,
+        judge: Judge::Network,
     };
 }
 
@@ -118,10 +152,10 @@ impl OfflineAi {
             level,
             max_candidates: None,
             weights: Weights::MEDIUM,
-            search: if level == Level::Master {
-                Search::MASTER
-            } else {
-                Search::EXPERT
+            search: match level {
+                Level::Master => Search::MASTER,
+                Level::Neural => Search::NEURAL,
+                _ => Search::EXPERT,
             },
             rng,
             actions: AiActions::new(),
@@ -159,7 +193,7 @@ impl OfflineAi {
                 }
                 best.map(|(_, action)| action)
             }
-            Level::Expert | Level::Master => self.monte_carlo(game, candidates),
+            Level::Expert | Level::Master | Level::Neural => self.monte_carlo(game, candidates),
         }
     }
 
@@ -183,10 +217,19 @@ impl OfflineAi {
                 unique.push(action);
             }
         }
-        // Only the most promising moves (medium AI's opinion) get simulated, so that slow
-        // devices still give each of them a few games within the time budget.
-        let mut moves: Vec<(Action, Game)> = self
-            .scored_moves(game, unique)
+        // Only the most promising moves (medium AI's opinion, or the network's) get
+        // simulated, so that slow devices still give each of them a few games within the
+        // time budget.
+        let mut scored = self.scored_moves(game, unique);
+        if self.search.judge == Judge::Network
+            && let Some(net) = ValueNet::get(game)
+        {
+            for (score, action, after) in &mut scored {
+                *score = net.win_probability(after, player) + self.movement_bonus(action) / 100.0;
+            }
+            scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+        }
+        let mut moves: Vec<(Action, Game)> = scored
             .into_iter()
             .take(self.search.max_moves)
             .map(|(_, action, after)| (action, after))
@@ -226,6 +269,7 @@ impl OfflineAi {
                         after,
                         players_missions.clone(),
                         search.horizon,
+                        search.judge,
                     );
                     runs += 1;
                 }
@@ -352,7 +396,9 @@ impl OfflineAi {
         let mut ordered = Vec::new();
         let max = self.max_candidates.unwrap_or(match self.level {
             Level::Easy => MAX_CANDIDATES_EASY,
-            Level::Medium | Level::Hard | Level::Expert | Level::Master => MAX_CANDIDATES_MEDIUM,
+            Level::Medium | Level::Hard | Level::Expert | Level::Master | Level::Neural => {
+                MAX_CANDIDATES_MEDIUM
+            }
         });
         while !groups.is_empty() && ordered.len() < max {
             let weights = vec![1.0; groups.len()];
@@ -480,6 +526,7 @@ fn rollout_score(
     after: &Game,
     mut missions: Vec<ActiveMissions>,
     horizon: Option<usize>,
+    judge: Judge,
 ) -> f64 {
     let mut game = Game::from_data(after.cloned_data(), after.cache.clone(), GameContext::AI);
     let mut ai = AiActions::new();
@@ -504,6 +551,28 @@ fn rollout_score(
             .map(points)
             .fold(0.0, f64::max);
         return points(&game.players[player]) - best_opponent;
+    }
+    if judge == Judge::Network
+        && let Some(net) = ValueNet::get(&game)
+    {
+        if !matches!(game.state, GameState::Finished) {
+            return net.win_probability(&game, player);
+        }
+        let points = |p: &crate::player::Player| p.victory_points(&game);
+        let best_opponent = game
+            .players
+            .iter()
+            .filter(|o| o.index != player && o.is_human())
+            .map(points)
+            .fold(f32::MIN, f32::max);
+        let me = points(&game.players[player]);
+        return if me > best_opponent {
+            1.0
+        } else if me < best_opponent {
+            0.0
+        } else {
+            0.5
+        };
     }
     let best_opponent = game
         .players
@@ -609,7 +678,7 @@ mod wasm {
 
     #[wasm_bindgen(js_class = "OfflineAi")]
     impl WasmOfflineAi {
-        /// `level` is "easy", "medium", "hard" or "expert". `seed` should be random; it only drives the AI's
+        /// `level` is "easy", "medium", "hard", "expert", "master" or "neural". `seed` should be random; it only drives the AI's
         /// own choices.
         #[wasm_bindgen(constructor)]
         #[must_use]
@@ -621,6 +690,7 @@ mod wasm {
                 "hard" => Level::Hard,
                 "expert" => Level::Expert,
                 "master" => Level::Master,
+                "neural" => Level::Neural,
                 // Not player-facing: only the app's own code chooses the level.
                 _ => panic!("Unknown AI level: {level}"),
             };

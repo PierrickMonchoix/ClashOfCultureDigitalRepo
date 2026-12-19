@@ -1,0 +1,80 @@
+# Trains the position judging network on a dataset made by the "AI dataset" workflow,
+# and compares it with the current evaluation of the "très difficile" AI
+# (see IA-DEEP-LEARNING.md). Processor only (numpy), about 15 to 30 minutes.
+name: AI train
+
+on:
+  workflow_dispatch:
+    inputs:
+      dataset_run:
+        description: "Run id of an 'AI dataset' run (empty: the latest successful one on this branch)"
+        default: ""
+      epochs:
+        description: "Training epochs, at most (training stops when it no longer improves)"
+        default: "15"
+      hidden:
+        description: "Hidden layer sizes"
+        default: "128,64"
+  # Also on a change of the trainer on the work branch (a workflow only becomes
+  # dispatchable by hand once it is on the default branch).
+  push:
+    branches: [work]
+    paths:
+      - ".github/workflows/ai-train.yml"
+      - "training/**"
+
+permissions:
+  # contents: write only to publish the model on the ai-model branch (below).
+  contents: write
+  actions: read
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install numpy==2.2.6
+      - name: Find the dataset
+        id: run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.dataset_run }}
+        run: |
+          if [ -z "$RUN" ]; then
+            RUN=$(gh api "repos/${{ github.repository }}/actions/workflows/ai-dataset.yml/runs?branch=${{ github.ref_name }}&status=success&event=workflow_dispatch&per_page=1" --jq '.workflow_runs[0].id')
+          fi
+          echo "Dataset from run $RUN"
+          echo "id=$RUN" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: ai-dataset
+          path: dataset
+          run-id: ${{ steps.run.outputs.id }}
+          github-token: ${{ github.token }}
+      - run: gunzip dataset/positions.bin.gz
+      - name: Train
+        run: python -I training/train.py dataset model --epochs "${{ inputs.epochs || '15' }}" --hidden "${{ inputs.hidden || '128,64' }}"
+      - run: |
+          echo "Dataset: run ${{ steps.run.outputs.id }}" >> model/report.md
+          cat model/report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ai-model
+          path: model
+          retention-days: 90
+      # The model and its report on their own branch, so that it can be fetched with git
+      # and copied into server/assets (artifacts need a browser or the API).
+      - name: Publish the model on the ai-model branch
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          cd model
+          git init -q -b ai-model
+          git add .
+          git -c user.name="github-actions[bot]" -c user.email="41898283+github-actions[bot]@users.noreply.github.com" \
+            commit -qm "AI model from run ${{ github.run_id }} (${{ github.sha }})"
+          git push -qf "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}" ai-model

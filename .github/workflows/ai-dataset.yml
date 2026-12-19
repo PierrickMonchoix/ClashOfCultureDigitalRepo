@@ -1,0 +1,146 @@
+# Generates training data for the position judging network (see IA-DEEP-LEARNING.md):
+# offline AI games played in parallel jobs, merged into one compressed artifact.
+# Standard runners are free for public repositories. Each job stops starting new games
+# after `max_minutes`, well under the 6 h limit of a job.
+name: AI dataset
+
+on:
+  workflow_dispatch:
+    inputs:
+      jobs:
+        description: "Parallel jobs (4 cores each, at most 20 at once on the free plan)"
+        default: "20"
+      games_per_job:
+        description: "Games per job, at most (the time limit stops a job earlier)"
+        default: "1000"
+      first_seed:
+        description: "First game seed (change it to generate new games)"
+        default: "1"
+      max_minutes:
+        description: "No new game after this many minutes, per job"
+        default: "300"
+      expert_ms:
+        description: "Thinking time of the 'difficile' AI per decision (ms)"
+        default: "400"
+  # Smoke run: a few games, to check the generator works.
+  pull_request:
+    paths:
+      - ".github/workflows/ai-dataset.yml"
+      - "server/src/ai_features.rs"
+      - "server/tests/ai_dataset.rs"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ai-dataset-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  JOBS: ${{ inputs.jobs || '2' }}
+  GAMES: ${{ inputs.games_per_job || '4' }}
+  FIRST_SEED: ${{ inputs.first_seed || '1' }}
+  MAX_MINUTES: ${{ inputs.max_minutes || '10' }}
+  EXPERT_MS: ${{ inputs.expert_ms || '400' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@94c60b39bc2d90ab2f9bab27f38d3cc4812c1834 # v5.1.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ai-dataset-${{ hashFiles('mise.toml') }}
+      - name: Build the generator
+        working-directory: server
+        run: |
+          bin=$(cargo test --release --test ai_dataset --no-run --message-format=json \
+            | jq -r 'select(.executable != null and .target.name == "ai_dataset") | .executable')
+          mkdir -p ../dist && cp "$bin" ../dist/ai_dataset
+      - uses: actions/upload-artifact@v4
+        with:
+          name: generator
+          path: dist/ai_dataset
+          retention-days: 1
+      - id: matrix
+        run: echo "matrix=$(seq 0 $((JOBS - 1)) | jq -cs .)" >> "$GITHUB_OUTPUT"
+
+  generate:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.build.outputs.matrix) }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: generator
+      - name: Play games
+        env:
+          DATASET_OUT: ${{ github.workspace }}/out
+          DATASET_FIRST_SEED: ${{ env.FIRST_SEED }}
+          DATASET_GAMES: ${{ env.GAMES }}
+          DATASET_MAX_MINUTES: ${{ env.MAX_MINUTES }}
+          DATASET_EXPERT_MS: ${{ env.EXPERT_MS }}
+          PART: ${{ matrix.part }}
+        run: |
+          export DATASET_FIRST_SEED=$((DATASET_FIRST_SEED + PART * DATASET_GAMES))
+          chmod +x ai_dataset
+          ./ai_dataset generate_dataset --ignored --exact --nocapture | tail -n 40
+          gzip -9 out/positions.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part-${{ matrix.part }}
+          path: out
+          retention-days: 1
+
+  merge:
+    needs: generate
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: part-*
+          path: parts
+      - name: Merge the parts
+        run: |
+          mkdir dataset
+          parts=$(ls -d parts/part-* | sort -t- -k2 -n)
+          first=$(echo "$parts" | head -n 1)
+          cp "$first/features.txt" dataset/
+          head -n 1 "$first/positions.csv" > dataset/positions.csv
+          head -n 1 "$first/games.csv" > dataset/games.csv
+          for p in $parts; do
+            cmp -s "$p/features.txt" dataset/features.txt || { echo "$p: other features"; exit 1; }
+            zcat "$p/positions.bin.gz" >> dataset/positions.bin
+            tail -n +2 "$p/positions.csv" >> dataset/positions.csv
+            tail -n +2 "$p/games.csv" >> dataset/games.csv
+          done
+          features=$(wc -l < dataset/features.txt)
+          rows=$(($(wc -l < dataset/positions.csv) - 1))
+          test "$(stat -c %s dataset/positions.bin)" -eq $((rows * features))
+          gzip -9 dataset/positions.bin
+          {
+            echo "## AI dataset"
+            echo
+            echo "- Games: $(($(wc -l < dataset/games.csv) - 1))"
+            echo "- Rows (positions x players): $rows"
+            echo "- Features per row: $features"
+            echo "- Compressed size: $(du -h dataset/positions.bin.gz | cut -f1)"
+            echo
+            echo "| Level | Opponent | Rows | Wins |"
+            echo "|---|---|---|---|"
+            tail -n +2 dataset/positions.csv | awk -F, '{k=$6" | "$7; n[k]++; w[k]+=$9}
+              END {for (k in n) printf "| %s | %d | %.0f %% |\n", k, n[k], 100*w[k]/n[k]}' | sort
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ai-dataset
+          path: dataset
+          retention-days: 30

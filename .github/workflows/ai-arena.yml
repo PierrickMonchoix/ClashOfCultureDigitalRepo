@@ -1,0 +1,105 @@
+# Arena of the offline AI levels (see IA-DEEP-LEARNING.md): the neural AI against the
+# current "très difficile" (master) AI, 2-player games in parallel jobs. Thinking times
+# are the app's divided by 10 (a native processor is 3 to 6 times faster than a phone).
+name: AI arena
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/ai-arena.yml"
+      - "server/src/ai_net.rs"
+      - "server/src/ai_offline.rs"
+      - "server/assets/ai-value.bin"
+      - "server/tests/ai_arena.rs"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ai-arena-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@94c60b39bc2d90ab2f9bab27f38d3cc4812c1834 # v5.1.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ai-dataset-${{ hashFiles('mise.toml') }}
+      - name: Build the arena
+        working-directory: server
+        run: |
+          bin=$(cargo test --release --test ai_arena --no-run --message-format=json \
+            | jq -r 'select(.executable != null and .target.name == "ai_arena") | .executable')
+          mkdir -p ../dist && cp "$bin" ../dist/ai_arena
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arena
+          path: dist/ai_arena
+          retention-days: 1
+
+  play:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        # A: neural with a quarter of the master's time (the app: 5 s against 20 s).
+        # B: same time for both.
+        config:
+          - { name: "neural-quarter-time", a: "neural:500", b: "master:2000" }
+          - { name: "neural-same-time", a: "neural:2000", b: "master:2000" }
+        part: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: arena
+      - name: Play
+        env:
+          ARENA_A: ${{ matrix.config.a }}
+          ARENA_B: ${{ matrix.config.b }}
+          ARENA_GAMES: "4"
+          ARENA_THREADS: "4"
+          PART: ${{ matrix.part }}
+        run: |
+          export ARENA_FIRST_SEED=$((1000 + PART * 4))
+          chmod +x ai_arena
+          ./ai_arena arena --ignored --exact --nocapture | grep '^RESULT' | tee results.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: results-${{ matrix.config.name }}-${{ matrix.part }}
+          path: results.txt
+          retention-days: 7
+
+  summary:
+    needs: play
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: results-*
+          path: results
+      - name: Summary
+        run: |
+          {
+            echo "## AI arena: neural (A) against master (B)"
+            echo
+            echo "| Setting | Games | A wins | Draws | B wins | Average margin (A - B) | Slowest move A / B (s) | Stuck |"
+            echo "|---|---|---|---|---|---|---|---|"
+            for name in neural-quarter-time neural-same-time; do
+              cat results/results-$name-*/results.txt | awk -v name="$name" '
+                $3 == "stuck" { stuck++; next }
+                { n++; m += $3 - $4; if ($3 > $4) w++; else if ($3 < $4) l++; else d++
+                  if ($5 > sa) sa = $5; if ($6 > sb) sb = $6 }
+                END { printf "| %s | %d | %d | %d | %d | %+.1f | %.1f / %.1f | %d |\n",
+                  name, n, w, d, l, n ? m / n : 0, sa, sb, stuck }'
+            done
+            echo
+            echo '```'
+            for f in results/*/results.txt; do echo "$f"; cat "$f"; done
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
