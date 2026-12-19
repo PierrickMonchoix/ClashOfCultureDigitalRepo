@@ -95,7 +95,7 @@ def sigmoid(z):
     return 1.0 / (1.0 + np.exp(-np.clip(z, -30, 30)))
 
 
-def train(net, xs, ys, vps, xv, yv, vpv, epochs, lr, batch, rng, log):
+def train(net, xs, ys, vps, xv, yv, vpv, epochs, lr, batch, rng, log, decay):
     params = net.params()
     m = [np.zeros_like(p) for p in params]
     v = [np.zeros_like(p) for p in params]
@@ -130,7 +130,7 @@ def train(net, xs, ys, vps, xv, yv, vpv, epochs, lr, batch, rng, log):
             step += 1
             for k, (pa, g) in enumerate(zip(params, gw + gb)):
                 if k < len(net.w):
-                    g = g + 1e-5 * pa  # light weight decay
+                    g = g + decay * pa  # weight decay against overfitting
                 m[k] = 0.9 * m[k] + 0.1 * g
                 v[k] = 0.999 * v[k] + 0.001 * g * g
                 mh = m[k] / (1 - 0.9**step)
@@ -199,8 +199,11 @@ def main():
     ap.add_argument("dataset")
     ap.add_argument("out")
     ap.add_argument("--epochs", type=int, default=15)
-    ap.add_argument("--hidden", default="256,128")
-    ap.add_argument("--lr", type=float, default=1e-3)
+    # First run (256,128, lr 1e-3, decay 1e-5): best after 1 epoch, then overfitting
+    # (positions of a same game look alike): smaller, slower and more regularized.
+    ap.add_argument("--hidden", default="128,64")
+    ap.add_argument("--lr", type=float, default=3e-4)
+    ap.add_argument("--decay", type=float, default=1e-3)
     ap.add_argument("--batch", type=int, default=512)
     ap.add_argument("--seed", type=int, default=1)
     args = ap.parse_args()
@@ -245,6 +248,7 @@ def main():
         args.batch,
         rng,
         log,
+        args.decay,
     )
 
     # Comparison on the test games.

@@ -14,7 +14,7 @@ on:
         default: "15"
       hidden:
         description: "Hidden layer sizes"
-        default: "256,128"
+        default: "128,64"
   # Also on a change of the trainer on the work branch (a workflow only becomes
   # dispatchable by hand once it is on the default branch).
   push:
@@ -56,7 +56,7 @@ jobs:
           github-token: ${{ github.token }}
       - run: gunzip dataset/positions.bin.gz
       - name: Train
-        run: python -I training/train.py dataset model --epochs "${{ inputs.epochs || '15' }}" --hidden "${{ inputs.hidden || '256,128' }}"
+        run: python -I training/train.py dataset model --epochs "${{ inputs.epochs || '15' }}" --hidden "${{ inputs.hidden || '128,64' }}"
       - run: |
           echo "Dataset: run ${{ steps.run.outputs.id }}" >> model/report.md
           cat model/report.md >> "$GITHUB_STEP_SUMMARY"
