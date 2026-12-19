@@ -86,7 +86,8 @@ impl ValueNet {
     #[must_use]
     pub fn parse(bytes: &[u8]) -> Option<ValueNet> {
         let mut r = Reader { bytes, pos: 0 };
-        if r.take(8)? != b"COCV1\0\0\0" {
+        // "COCV1" and 3 zero bytes (characters: not a string for the localization inventory).
+        if r.take(8)? != [b'C', b'O', b'C', b'V', b'1', 0, 0, 0] {
             return None;
         }
         let sizes = [r.u32()?, r.u32()?, r.u32()?, r.u32()?];
