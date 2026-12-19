@@ -310,3 +310,33 @@ un éventuel réentraînement si elle ajoute du contenu (voir § 3).
 
 Mesuré en local (4 cœurs) : 6 parties en 64 s, aucune partie bloquée, environ
 3 000 octets par ligne avant compression et 50 octets après (`gzip -9`).
+
+### Étape 1a : entraînement (faite)
+
+Données : 19 941 parties générées en 2 h sur 20 machines GitHub Actions, 704 210 lignes
+(34 Mo compressées). Entraînement par le workflow `AI train` (numpy, quelques minutes).
+Mesures sur 10 % des parties, jamais vues à l'entraînement. L'évaluation actuelle est la
+note de Très difficile (`strength`), convertie en probabilité de victoire pour chaque âge.
+
+| Juge | Perte log | Brier | Bon gagnant prédit |
+|---|---|---|---|
+| Réseau 2 999 → 128 → 64 → 2 | **0,496** | **0,161** | **74,6 %** |
+| Évaluation actuelle | 0,550 | 0,181 | 70,9 % |
+
+| Âge | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|
+| Réseau : bon gagnant | 60,3 % | 66,4 % | 70,9 % | 78,4 % | 82,7 % | 88,6 % |
+| Actuelle : bon gagnant | 52,3 % | 61,2 % | 69,2 % | 74,4 % | 80,0 % | 87,6 % |
+
+Valeur d'une avance achetée avec 2 ressources, en points de probabilité de victoire : le
+réseau lui donne **2 à 3 fois moins de valeur** que la formule à partir de l'âge 2
+(+1,4 à +1,7 contre +3,3 à +4,3), ce qui va dans le sens de la remarque de Pierrick sur les
+avances achetées trop vite.
+
+Remarques :
+- Un premier réseau plus gros (256 → 128) apprenait les parties par cœur dès la 2e passe
+  (perte 0,555). Le réseau plus petit et plus régularisé est meilleur, mais atteint encore
+  son meilleur score à la 1re passe : plus de parties l'amélioreraient sans doute.
+- Le réseau juge mieux les positions, mais seule l'arène de l'étape 1c dira si l'IA qui
+  l'utilise joue mieux.
+- Modèle : `ai-value.bin` (environ 0,8 Mo), artefact `ai-model` du run `AI train`.
