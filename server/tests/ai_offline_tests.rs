@@ -121,6 +121,7 @@ fn parse_search(s: &str) -> Search {
         rounds: v[2] as usize,
         horizon: (v[3] > 0.0).then_some(v[3] as usize),
         common_seeds: v[4] > 0.0,
+        judge: server::ai_offline::Judge::Strength,
     }
 }
 

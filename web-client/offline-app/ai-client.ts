@@ -5,13 +5,14 @@ import AiWorker from './ai.worker?worker';
  * Engine AI behind each difficulty. The engine's random "easy" AI is no longer offered:
  * Facile is the one-move evaluation, Moyen looks to the end of its turn, Difficile is the
  * Monte Carlo AI (thinks a few seconds per decision), Très difficile is the same search with
- * more thinking time and refinements (about 20 seconds per decision).
+ * short simulations judged by a neural network trained on AI games (about 5 seconds per
+ * decision; as strong as the former 'master' AI, which needed 20 seconds).
  */
 const ENGINE_LEVEL: Record<Difficulty, string> = {
   easy: 'medium',
   medium: 'hard',
   hard: 'expert',
-  veryhard: 'master',
+  veryhard: 'neural',
 };
 
 /** Talks to the AI worker, restarting it if it crashes. */

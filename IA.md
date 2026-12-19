@@ -10,7 +10,7 @@ de coups de l'IA d'origine : `server/src/ai_actions.rs` (actions possibles),
 | Facile | `medium` | Essaie chaque coup et garde celui qui donne la meilleure position. | quasi instantané |
 | Moyen | `hard` | Pour ses 4 meilleurs coups, joue la fin de son tour et garde le meilleur tour. | rapide |
 | Difficile | `expert` | Simule des parties entières au hasard après chacun de ses meilleurs coups. | ~8 s |
-| Très difficile | `master` | Même recherche, mais des simulations courtes (100 coups) jugées sur la position. | ~20 s |
+| Très difficile | `neural` | Même recherche, avec des simulations de 20 coups dont la position finale est jugée par un réseau de neurones entraîné sur des parties d'IA (voir `IA-DEEP-LEARNING.md`). Aussi fort que l'ancien `master` (simulations de 100 coups, ~20 s), qui reste dans le moteur. | ~5 s |
 
 La correspondance est faite dans `web-client/offline-app/ai-client.ts`. L'IA « coups au
 hasard » (`easy`) existe encore dans le moteur mais n'est plus proposée.
