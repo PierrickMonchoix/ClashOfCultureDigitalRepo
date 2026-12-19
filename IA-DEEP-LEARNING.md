@@ -340,3 +340,24 @@ Remarques :
 - Le réseau juge mieux les positions, mais seule l'arène de l'étape 1c dira si l'IA qui
   l'utilise joue mieux.
 - Modèle : `ai-value.bin` (environ 0,8 Mo), artefact `ai-model` du run `AI train`.
+
+### Étapes 1b et 1c : intégration et arène (faites)
+
+- `server/src/ai_net.rs` lit le réseau (`server/assets/ai-value.bin`, 0,8 Mo, inclus dans
+  le WebAssembly) : environ 0,2 ms par position en natif, sans bibliothèque.
+- Niveau `Neural` : la recherche de Très difficile, avec des simulations de 20 coups
+  jugées par le réseau (probabilité de victoire), et le réseau choisit les 40 coups à
+  simuler. 5 s par décision dans l'appli.
+- Arène (workflow `AI arena`, temps de l'appli divisés par 10), contre l'ancien Très
+  difficile (`master`) :
+
+| Réglage | Parties | Victoires Neural | Nuls | Victoires master | Écart moyen |
+|---|---|---|---|---|---|
+| Neural 0,5 s contre master 2 s | 30 | 14 | 2 | 14 | −3,0 points |
+| Neural 2 s contre master 2 s | 30 | 14 | 0 | 16 | −2,1 points |
+
+- **Décision de Pierrick (19/12/2026) :** Très difficile utilise désormais `neural`
+  (même force, 5 s au lieu de 20 s). `master` reste dans le moteur.
+- Plus de temps n'aide pas `neural` : la recherche reste limitée par les simulations au
+  hasard. Pistes si l'on veut une IA plus forte : réentraîner sur les parties de `neural`,
+  plus de parties, ou une recherche sans simulation au hasard (variante A).
