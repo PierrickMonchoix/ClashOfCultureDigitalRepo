@@ -23,6 +23,7 @@ pub mod advance;
 pub mod ai;
 pub mod ai_actions;
 pub mod ai_collect;
+pub mod ai_features;
 pub mod ai_missions;
 pub mod ai_offline;
 pub mod analysis;
