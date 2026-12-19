@@ -18,6 +18,7 @@ for (const [players, level, options] of [
   [2, 'hard', random],
   [2, 'expert', random],
   [2, 'master', random],
+  [2, 'neural', random],
 ]) {
   test(`${level} AI finishes a ${players}-player game (${JSON.stringify(options)})`, async () => {
     let state = await engine.init(players, [], options, '1234567890'.repeat(3) + players, {});

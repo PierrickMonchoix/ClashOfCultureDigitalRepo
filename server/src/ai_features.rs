@@ -67,8 +67,9 @@ impl Encoder {
         if let Some(names) = &mut self.names {
             names.push(name());
         }
-        // Saturating: counts never reach 255 in practice.
-        self.values.push(value.round().clamp(0.0, 255.0) as u8);
+        // Saturating: counts never reach 255 in practice. Rounded without `f64::round`: in
+        // the WebAssembly build, that symbol clashes with the engine's exported `round`.
+        self.values.push((value.clamp(0.0, 255.0) + 0.5) as u8);
     }
 
     fn flag(&mut self, name: impl FnOnce() -> String, value: bool) {

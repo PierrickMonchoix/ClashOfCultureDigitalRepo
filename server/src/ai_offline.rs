@@ -678,7 +678,7 @@ mod wasm {
 
     #[wasm_bindgen(js_class = "OfflineAi")]
     impl WasmOfflineAi {
-        /// `level` is "easy", "medium", "hard" or "expert". `seed` should be random; it only drives the AI's
+        /// `level` is "easy", "medium", "hard", "expert", "master" or "neural". `seed` should be random; it only drives the AI's
         /// own choices.
         #[wasm_bindgen(constructor)]
         #[must_use]
