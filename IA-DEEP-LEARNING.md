@@ -282,3 +282,31 @@ un éventuel réentraînement si elle ajoute du contenu (voir § 3).
 - Déploiement d'ONNX Runtime Web (fichiers WebAssembly à embarquer, et leur poids) :
   <https://onnxruntime.ai/docs/tutorials/web/deploy.html>
 - `tract`, lecteur ONNX en Rust : <https://docs.rs/crate/tract-onnx/latest>
+
+## Avancement
+
+### Étape 0 : encodage et données (faite)
+
+- `server/src/ai_features.rs` : une position devient **2 999 nombres** entiers (0 à 255),
+  vue par un joueur contre son meilleur adversaire : 47 valeurs par case de la grille 7 × 8
+  (terrain, ville, bâtiments, unités de chaque camp), environ 220 par joueur (ressources,
+  points de victoire détaillés, avancées, merveilles, civilisation, nombre de cartes) et
+  14 valeurs globales. Chaque valeur a un nom (`features.txt`). Un test échoue si leur
+  nombre change, pour ne jamais charger un réseau périmé. Les cartes de l'adversaire ne sont
+  que comptées.
+- `server/tests/ai_dataset.rs` : le test ignoré `generate_dataset` joue des parties à
+  2 joueurs entre Facile, Moyen et Difficile (0,4 s par décision), un quart sans les règles
+  des civilisations, et enregistre environ 15 positions par partie, des deux points de vue.
+- **Cible d'entraînement : le résultat final de la partie** (victoire, nul, défaite, et
+  écart de points final), pas le score du moment. C'est ce qui doit permettre au réseau de
+  ne pas valoriser des points rapides qui ne mènent pas à la victoire (par exemple des
+  avances achetées sans s'en servir). Chaque ligne garde aussi la note actuelle de Très
+  difficile (`strength_diff`), pour comparer le réseau à la formule à l'étape 1.
+- Workflow `AI dataset` (`.github/workflows/ai-dataset.yml`), lancé à la main depuis
+  l'onglet Actions : 20 tâches de 4 cœurs, 5 h au plus chacune, soit de l'ordre de 20 000
+  parties et 600 000 lignes. Résultat : un artefact `ai-dataset` d'environ 30 à 50 Mo
+  compressé, gardé 30 jours, avec un résumé (taux de victoire par niveau). Sur une pull
+  request, il ne joue que quelques parties pour vérifier que tout marche.
+
+Mesuré en local (4 cœurs) : 6 parties en 64 s, aucune partie bloquée, environ
+3 000 octets par ligne avant compression et 50 octets après (`gzip -9`).
