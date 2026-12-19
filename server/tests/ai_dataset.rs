@@ -53,6 +53,7 @@ fn level_name(level: Level) -> &'static str {
         Level::Hard => "moyen",
         Level::Expert => "difficile",
         Level::Master => "tres_difficile",
+        Level::Neural => "neuronal",
     }
 }
 
