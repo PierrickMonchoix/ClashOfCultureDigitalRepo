@@ -10,7 +10,11 @@
 //! - `DATASET_THREADS`: games played at the same time (default: number of cores).
 //! - `DATASET_SAMPLE_RATE`: probability that a position is recorded (default 0.08, about 15
 //!   positions per game).
-//! - `DATASET_EXPERT_MS`: thinking time of the "difficile" AI per decision (default 400).
+//! - `DATASET_EXPERT_MS`: thinking time of the "difficile" and neural AIs per decision
+//!   (default 400).
+//! - `DATASET_MATCHUPS`: games played, for example `neural-neural,neural-difficile`
+//!   (levels: facile, moyen, difficile, neural; default: [`MATCHUPS`]).
+//! - `DATASET_MODEL`: network file of the neural AI (default: the compiled-in one).
 //! - `DATASET_MAX_MINUTES`: no new game is started after this time.
 //!
 //! Output:
@@ -23,6 +27,7 @@
 //! - `games.csv`: one line per game.
 
 use server::ai_features::{encode, feature_names};
+use server::ai_net::ValueNet;
 use server::ai_offline::{Level, OfflineAi, strength};
 use server::game::{Game, GameOptions, GameState};
 use server::game_setup::{GameSetupBuilder, setup_game};
@@ -45,6 +50,31 @@ const MATCHUPS: [(Level, Level); 6] = [
     (Level::Expert, Level::Hard),
     (Level::Expert, Level::Expert),
 ];
+
+fn parse_level(name: &str) -> Level {
+    match name {
+        "facile" => Level::Medium,
+        "moyen" => Level::Hard,
+        "difficile" => Level::Expert,
+        "tres_difficile" => Level::Master,
+        "neural" | "neuronal" => Level::Neural,
+        _ => panic!("unknown level {name}"),
+    }
+}
+
+fn matchups() -> Vec<(Level, Level)> {
+    std::env::var("DATASET_MATCHUPS").map_or_else(
+        |_| MATCHUPS.to_vec(),
+        |m| {
+            m.split(',')
+                .map(|pair| {
+                    let (a, b) = pair.trim().split_once('-').expect("level-level");
+                    (parse_level(a), parse_level(b))
+                })
+                .collect()
+        },
+    )
+}
 
 fn level_name(level: Level) -> &'static str {
     match level {
@@ -117,11 +147,17 @@ fn new_game(seed: u64, without_civilizations: bool) -> Game {
 }
 
 /// Plays one 2-player game; `None` if an AI got stuck (the game is then left out).
-fn play_game(seed: u64, sample_rate: f64, expert_ms: f64) -> Option<Record> {
+fn play_game(
+    seed: u64,
+    sample_rate: f64,
+    expert_ms: f64,
+    matchups: &[(Level, Level)],
+    net: Option<&'static ValueNet>,
+) -> Option<Record> {
     let start = Instant::now();
-    let (a, b) = MATCHUPS[(seed % MATCHUPS.len() as u64) as usize];
+    let (a, b) = matchups[(seed % matchups.len() as u64) as usize];
     // Seats alternate, so that each level plays first as often as second.
-    let levels = if (seed / MATCHUPS.len() as u64).is_multiple_of(2) {
+    let levels = if (seed / matchups.len() as u64).is_multiple_of(2) {
         [a, b]
     } else {
         [b, a]
@@ -135,6 +171,7 @@ fn play_game(seed: u64, sample_rate: f64, expert_ms: f64) -> Option<Record> {
             let level = *levels.get(p).unwrap_or(&Level::Easy);
             let mut ai = OfflineAi::new(p, level, u128::from(seed) * 10 + p as u128);
             ai.search.think_ms = expert_ms;
+            ai.value_net = net;
             ai
         })
         .collect();
@@ -276,6 +313,11 @@ fn generate_dataset() {
     let max_minutes: f64 = env("DATASET_MAX_MINUTES", f64::INFINITY);
 
     let names = feature_names(&new_game(first, false));
+    let matchups = matchups();
+    let net = std::env::var("DATASET_MODEL").ok().map(|path| {
+        ValueNet::load(std::path::Path::new(&path), &new_game(first, false))
+            .expect("DATASET_MODEL: a network for this position encoding")
+    });
     std::fs::write(dir.join("features.txt"), names.join("\n") + "\n").expect("write");
     let output = Mutex::new(Output {
         positions: open(&dir.join("positions.bin"), None),
@@ -309,7 +351,7 @@ fn generate_dataset() {
                         break;
                     }
                     let record = std::panic::catch_unwind(|| {
-                        play_game(seed, sample_rate, expert_ms)
+                        play_game(seed, sample_rate, expert_ms, &matchups, net)
                     })
                     .ok()
                     .flatten();

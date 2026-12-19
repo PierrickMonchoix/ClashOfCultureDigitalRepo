@@ -5,6 +5,8 @@
 //! `ARENA_A` and `ARENA_B`, given as `level:think_ms` (for example `neural:1250` and
 //! `master:5000`: the app's times divided by 4). Seats alternate. Settings:
 //! `ARENA_FIRST_SEED`, `ARENA_GAMES`, `ARENA_THREADS` (default: number of cores).
+//! `ARENA_A_MODEL`, `ARENA_B_MODEL`: network files of the neural AIs (default: the
+//! compiled-in one), to compare two networks.
 
 use server::ai_net::ValueNet;
 use server::ai_offline::{Level, OfflineAi};
@@ -72,6 +74,16 @@ fn arena() {
         "ARENA_THREADS",
         std::thread::available_parallelism().map_or(1, usize::from),
     );
+    let model = |name: &str| {
+        std::env::var(name)
+            .ok()
+            .filter(|p| !p.is_empty())
+            .map(|path| {
+                ValueNet::load(std::path::Path::new(&path), &new_game(1))
+                    .unwrap_or_else(|| panic!("{name}: no network for this position encoding"))
+            })
+    };
+    let (a_net, b_net) = (model("ARENA_A_MODEL"), model("ARENA_B_MODEL"));
     std::panic::set_hook(Box::new(|_| {}));
     let next = AtomicU64::new(first);
     std::thread::scope(|scope| {
@@ -86,14 +98,15 @@ fn arena() {
                     let mut game = new_game(seed);
                     let mut ais: Vec<OfflineAi> = (0..game.players.len())
                         .map(|p| {
-                            let (level, ms) = match p {
-                                _ if p == a_seat => a,
-                                0 | 1 => b,
-                                _ => (Level::Easy, 0.0),
+                            let (level, ms, net) = match p {
+                                _ if p == a_seat => (a.0, a.1, a_net),
+                                0 | 1 => (b.0, b.1, b_net),
+                                _ => (Level::Easy, 0.0, None),
                             };
                             let mut ai =
                                 OfflineAi::new(p, level, u128::from(seed) * 10 + p as u128);
                             ai.search.think_ms = ms;
+                            ai.value_net = net;
                             ai
                         })
                         .collect();

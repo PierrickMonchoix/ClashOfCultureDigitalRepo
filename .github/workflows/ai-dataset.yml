@@ -20,8 +20,14 @@ on:
         description: "No new game after this many minutes, per job"
         default: "300"
       expert_ms:
-        description: "Thinking time of the 'difficile' AI per decision (ms)"
+        description: "Thinking time of the 'difficile' and neural AIs per decision (ms)"
         default: "400"
+      matchups:
+        description: "Games, e.g. neural-neural,neural-difficile (empty: facile, moyen, difficile)"
+        default: ""
+      model_ref:
+        description: "Branch whose ai-value.bin the neural AI uses (empty: the compiled-in one)"
+        default: ""
   # Smoke run: a few games, to check the generator works.
   pull_request:
     paths:
@@ -42,6 +48,8 @@ env:
   FIRST_SEED: ${{ inputs.first_seed || '1' }}
   MAX_MINUTES: ${{ inputs.max_minutes || '10' }}
   EXPERT_MS: ${{ inputs.expert_ms || '400' }}
+  MATCHUPS: ${{ inputs.matchups }}
+  MODEL_REF: ${{ inputs.model_ref }}
 
 jobs:
   build:
@@ -60,10 +68,15 @@ jobs:
           bin=$(cargo test --release --test ai_dataset --no-run --message-format=json \
             | jq -r 'select(.executable != null and .target.name == "ai_dataset") | .executable')
           mkdir -p ../dist && cp "$bin" ../dist/ai_dataset
+      - name: Network of the neural AI
+        if: env.MODEL_REF != ''
+        run: |
+          git fetch --depth 1 origin "$MODEL_REF"
+          git show FETCH_HEAD:ai-value.bin > dist/ai-value.bin
       - uses: actions/upload-artifact@v4
         with:
           name: generator
-          path: dist/ai_dataset
+          path: dist/
           retention-days: 1
       - id: matrix
         run: echo "matrix=$(seq 0 $((JOBS - 1)) | jq -cs .)" >> "$GITHUB_OUTPUT"
@@ -91,6 +104,8 @@ jobs:
         run: |
           export DATASET_FIRST_SEED=$((DATASET_FIRST_SEED + PART * DATASET_GAMES))
           chmod +x ai_dataset
+          if [ -n "$MATCHUPS" ]; then export DATASET_MATCHUPS="$MATCHUPS"; fi
+          if [ -f ai-value.bin ]; then export DATASET_MODEL="$PWD/ai-value.bin"; fi
           ./ai_dataset generate_dataset --ignored --exact --nocapture | tail -n 40
           gzip -9 out/positions.bin
       - uses: actions/upload-artifact@v4

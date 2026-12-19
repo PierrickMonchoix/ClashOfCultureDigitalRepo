@@ -130,6 +130,15 @@ impl ValueNet {
         .as_ref()
     }
 
+    /// A network read from a file, if it was trained for this game's position encoding
+    /// (kept for the whole program: to compare networks in tests).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn load(path: &std::path::Path, game: &Game) -> Option<&'static ValueNet> {
+        let net = ValueNet::parse(&std::fs::read(path).ok()?)?;
+        net.fits(game).then(|| &*Box::leak(Box::new(net)))
+    }
+
     /// Whether the network was trained with this game's position encoding.
     #[must_use]
     pub fn fits(&self, game: &Game) -> bool {

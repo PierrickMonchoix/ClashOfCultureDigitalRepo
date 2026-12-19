@@ -135,8 +135,10 @@ pub struct OfflineAi {
     max_candidates: Option<usize>,
     /// Position weights of the hard AI.
     pub weights: Weights,
-    /// Monte Carlo settings (expert and master AIs).
+    /// Monte Carlo settings (expert, master and neural AIs).
     pub search: Search,
+    /// Another network than the compiled-in one (to compare networks in tests).
+    pub value_net: Option<&'static ValueNet>,
     rng: Rng,
     actions: AiActions,
     missions: Option<ActiveMissions>,
@@ -160,6 +162,7 @@ impl OfflineAi {
             rng,
             actions: AiActions::new(),
             missions: None,
+            value_net: None,
         }
     }
 
@@ -221,9 +224,12 @@ impl OfflineAi {
         // simulated, so that slow devices still give each of them a few games within the
         // time budget.
         let mut scored = self.scored_moves(game, unique);
-        if self.search.judge == Judge::Network
-            && let Some(net) = ValueNet::get(game)
-        {
+        let net = if self.search.judge == Judge::Network {
+            self.value_net.or_else(|| ValueNet::get(game))
+        } else {
+            None
+        };
+        if let Some(net) = net {
             for (score, action, after) in &mut scored {
                 *score = net.win_probability(after, player) + self.movement_bonus(action) / 100.0;
             }
@@ -269,7 +275,7 @@ impl OfflineAi {
                         after,
                         players_missions.clone(),
                         search.horizon,
-                        search.judge,
+                        net,
                     );
                     runs += 1;
                 }
@@ -323,6 +329,7 @@ impl OfflineAi {
             rng: self.rng.clone(),
             actions: AiActions::new(),
             missions: self.missions.clone(),
+            value_net: self.value_net,
         };
         self.rng.next_seed();
         play_turn(&mut planner, game)
@@ -526,7 +533,7 @@ fn rollout_score(
     after: &Game,
     mut missions: Vec<ActiveMissions>,
     horizon: Option<usize>,
-    judge: Judge,
+    net: Option<&ValueNet>,
 ) -> f64 {
     let mut game = Game::from_data(after.cloned_data(), after.cache.clone(), GameContext::AI);
     let mut ai = AiActions::new();
@@ -552,9 +559,7 @@ fn rollout_score(
             .fold(0.0, f64::max);
         return points(&game.players[player]) - best_opponent;
     }
-    if judge == Judge::Network
-        && let Some(net) = ValueNet::get(&game)
-    {
+    if let Some(net) = net {
         if !matches!(game.state, GameState::Finished) {
             return net.win_probability(&game, player);
         }
