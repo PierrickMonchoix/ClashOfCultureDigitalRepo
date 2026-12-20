@@ -1,0 +1,135 @@
+{
+  "rows": 2085922,
+  "games": 59852,
+  "features": 2999,
+  "hidden": [
+    128,
+    64
+  ],
+  "network": {
+    "rows": 208912,
+    "log_loss": 0.4652,
+    "brier": 0.1467,
+    "accuracy": 0.7728
+  },
+  "current_evaluation": {
+    "rows": 208912,
+    "log_loss": 0.5168,
+    "brier": 0.1662,
+    "accuracy": 0.7371
+  },
+  "points_error_network": 3.27,
+  "by_age": {
+    "1": {
+      "network": {
+        "rows": 31188,
+        "log_loss": 0.6198,
+        "brier": 0.2074,
+        "accuracy": 0.6487
+      },
+      "current_evaluation": {
+        "rows": 31188,
+        "log_loss": 0.6743,
+        "brier": 0.2318,
+        "accuracy": 0.5724
+      }
+    },
+    "2": {
+      "network": {
+        "rows": 34222,
+        "log_loss": 0.5412,
+        "brier": 0.1743,
+        "accuracy": 0.724
+      },
+      "current_evaluation": {
+        "rows": 34222,
+        "log_loss": 0.6142,
+        "brier": 0.2036,
+        "accuracy": 0.6736
+      }
+    },
+    "3": {
+      "network": {
+        "rows": 37284,
+        "log_loss": 0.5004,
+        "brier": 0.1581,
+        "accuracy": 0.7588
+      },
+      "current_evaluation": {
+        "rows": 37284,
+        "log_loss": 0.5485,
+        "brier": 0.1761,
+        "accuracy": 0.7341
+      }
+    },
+    "4": {
+      "network": {
+        "rows": 38720,
+        "log_loss": 0.439,
+        "brier": 0.1361,
+        "accuracy": 0.7969
+      },
+      "current_evaluation": {
+        "rows": 38720,
+        "log_loss": 0.4896,
+        "brier": 0.1539,
+        "accuracy": 0.7699
+      }
+    },
+    "5": {
+      "network": {
+        "rows": 37788,
+        "log_loss": 0.3858,
+        "brier": 0.1171,
+        "accuracy": 0.8284
+      },
+      "current_evaluation": {
+        "rows": 37788,
+        "log_loss": 0.4212,
+        "brier": 0.1287,
+        "accuracy": 0.8144
+      }
+    },
+    "6": {
+      "network": {
+        "rows": 29710,
+        "log_loss": 0.3061,
+        "brier": 0.0883,
+        "accuracy": 0.8744
+      },
+      "current_evaluation": {
+        "rows": 29710,
+        "log_loss": 0.3564,
+        "brier": 0.1057,
+        "accuracy": 0.845
+      }
+    }
+  },
+  "advance_value": {
+    "positions": 72998,
+    "1": {
+      "network": 0.0006,
+      "current_evaluation": 0.0456
+    },
+    "2": {
+      "network": 0.0168,
+      "current_evaluation": 0.0524
+    },
+    "3": {
+      "network": 0.0127,
+      "current_evaluation": 0.052
+    },
+    "4": {
+      "network": 0.0122,
+      "current_evaluation": 0.0475
+    },
+    "5": {
+      "network": 0.0133,
+      "current_evaluation": 0.0441
+    },
+    "6": {
+      "network": 0.0155,
+      "current_evaluation": 0.0467
+    }
+  }
+}
