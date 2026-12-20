@@ -28,6 +28,9 @@ on:
       model_ref:
         description: "Branch whose ai-value.bin the neural AI uses (empty: the compiled-in one)"
         default: ""
+      policy_rate:
+        description: "Share of the neural AI's decisions recorded for the move network (0: none)"
+        default: "0"
   # Smoke run: a few games, to check the generator works.
   pull_request:
     paths:
@@ -50,6 +53,7 @@ env:
   EXPERT_MS: ${{ inputs.expert_ms || '400' }}
   MATCHUPS: ${{ inputs.matchups }}
   MODEL_REF: ${{ inputs.model_ref }}
+  POLICY_RATE: ${{ inputs.policy_rate || '0' }}
 
 jobs:
   build:
@@ -106,8 +110,9 @@ jobs:
           chmod +x ai_dataset
           if [ -n "$MATCHUPS" ]; then export DATASET_MATCHUPS="$MATCHUPS"; fi
           if [ -f ai-value.bin ]; then export DATASET_MODEL="$PWD/ai-value.bin"; fi
+          export DATASET_POLICY_RATE="$POLICY_RATE"
           ./ai_dataset generate_dataset --ignored --exact --nocapture | tail -n 40
-          gzip -9 out/positions.bin
+          gzip -9 out/positions.bin out/policy.bin
       - uses: actions/upload-artifact@v4
         with:
           name: part-${{ matrix.part }}
@@ -134,13 +139,14 @@ jobs:
           for p in $parts; do
             cmp -s "$p/features.txt" dataset/features.txt || { echo "$p: other features"; exit 1; }
             zcat "$p/positions.bin.gz" >> dataset/positions.bin
+            zcat "$p/policy.bin.gz" >> dataset/policy.bin
             tail -n +2 "$p/positions.csv" >> dataset/positions.csv
             tail -n +2 "$p/games.csv" >> dataset/games.csv
           done
           features=$(wc -l < dataset/features.txt)
           rows=$(($(wc -l < dataset/positions.csv) - 1))
           test "$(stat -c %s dataset/positions.bin)" -eq $((rows * features))
-          gzip -9 dataset/positions.bin
+          gzip -9 dataset/positions.bin dataset/policy.bin
           {
             echo "## AI dataset"
             echo
