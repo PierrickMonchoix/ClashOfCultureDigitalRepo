@@ -382,3 +382,26 @@ Deux itérations, du 19 au 20/12/2026 (calculs dans GitHub Actions) :
   par la recherche (simulations au hasard, coups candidats de l'IA d'origine). Les
   pistes suivantes de la feuille de route (apprendre quels coups essayer, recherche
   arborescente) visent ce point.
+
+### Feuille de route, étape 3 : apprendre quels coups essayer (faite, sans gain)
+
+Le 20/12/2026 (calculs dans GitHub Actions) :
+
+- Un coup est décrit par ce qu'il change dans l'encodage de la position. Un petit
+  réseau (2 999 entrées de position, 64 neurones) note chaque coup légal ; la recherche
+  ne simule ensuite que les K mieux notés (`neuralpK` dans l'arène).
+- Données : 942 443 décisions de `neural` contre lui-même (30 % des décisions de
+  ~20 000 parties), 12,7 coups légaux en moyenne. Le réseau apprend le coup que la
+  recherche a fini par choisir.
+- Sur des parties jamais vues, le coup choisi est en tête du réseau dans 36,1 % des cas
+  (33,9 % avec l'ordre actuel), dans ses 3 premiers dans 66,4 % des cas (63,2 %).
+- Arène contre `neural` (32 parties, 0,5 s chacun) : K = 6 donne 16 victoires, 2 nuls,
+  14 défaites (−0,5 point en moyenne) ; K = 4 donne 16 victoires, 1 nul, 15 défaites
+  (−0,4 point). **Aucun gain net** : le jeu n'est pas modifié (`ai-policy.bin` reste
+  vide et le niveau Neural n'utilise pas ce réseau).
+- Le réseau est gardé sur la branche `ai-policy`, l'outillage reste en place
+  (`policy_rate` d'ai-dataset, `policy` d'ai-train, `a_policy_ref` d'ai-arena).
+- Lecture : l'ordre actuel des coups (par le réseau d'évaluation) est déjà presque aussi
+  bon, et avec 12 à 13 coups légaux en moyenne la recherche les essaie déjà presque
+  tous. La force reste limitée par la qualité des simulations, pas par le choix des
+  coups à simuler.
