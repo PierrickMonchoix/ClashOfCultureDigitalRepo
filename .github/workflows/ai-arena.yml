@@ -20,6 +20,12 @@ on:
       b_model_ref:
         description: "Network of B (empty: compiled-in)"
         default: ""
+      a_policy_ref:
+        description: "Move network of A (level neuralpK): branch holding ai-policy.bin"
+        default: ""
+      b_policy_ref:
+        description: "Move network of B (empty: compiled-in)"
+        default: ""
   pull_request:
     paths:
       - ".github/workflows/ai-arena.yml"
@@ -59,12 +65,19 @@ jobs:
           B: ${{ inputs.b }}
           A_REF: ${{ inputs.a_model_ref }}
           B_REF: ${{ inputs.b_model_ref }}
+          A_POLICY: ${{ inputs.a_policy_ref }}
+          B_POLICY: ${{ inputs.b_policy_ref }}
         run: |
           for side in A B; do
             ref=$([ $side = A ] && echo "$A_REF" || echo "$B_REF")
             if [ -n "$ref" ]; then
               git fetch --depth 1 origin "$ref"
               git show FETCH_HEAD:ai-value.bin > "dist/model-$side.bin"
+            fi
+            ref=$([ $side = A ] && echo "$A_POLICY" || echo "$B_POLICY")
+            if [ -n "$ref" ]; then
+              git fetch --depth 1 origin "$ref"
+              git show FETCH_HEAD:ai-policy.bin > "dist/policy-$side.bin"
             fi
           done
           if [ -n "$A" ]; then
@@ -106,6 +119,8 @@ jobs:
           chmod +x ai_arena
           if [ -f model-A.bin ]; then export ARENA_A_MODEL="$PWD/model-A.bin"; fi
           if [ -f model-B.bin ]; then export ARENA_B_MODEL="$PWD/model-B.bin"; fi
+          if [ -f policy-A.bin ]; then export ARENA_A_POLICY="$PWD/policy-A.bin"; fi
+          if [ -f policy-B.bin ]; then export ARENA_B_POLICY="$PWD/policy-B.bin"; fi
           ./ai_arena arena --ignored --exact --nocapture | grep '^RESULT' | tee results.txt
       - uses: actions/upload-artifact@v4
         with:

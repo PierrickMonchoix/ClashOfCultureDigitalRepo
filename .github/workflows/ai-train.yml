@@ -15,6 +15,9 @@ on:
       hidden:
         description: "Hidden layer sizes"
         default: "128,64"
+      policy:
+        description: "Train the move network instead (datasets made with policy_rate > 0)"
+        default: "false"
   # Also on a change of the trainer on the work branch (a workflow only becomes
   # dispatchable by hand once it is on the default branch).
   push:
@@ -53,6 +56,11 @@ jobs:
           first=1
           for run in ${RUNS//,/ }; do
             gh run download "$run" -R "${{ github.repository }}" -n ai-dataset -D "parts/$run"
+            if [ "${{ inputs.policy }}" = "true" ]; then
+              gunzip "parts/$run/policy.bin.gz"
+              mkdir -p policy && mv "parts/$run" "policy/$run"
+              continue
+            fi
             gunzip "parts/$run/positions.bin.gz"
             if [ $first = 1 ]; then
               cp "parts/$run/features.txt" dataset/
@@ -64,7 +72,13 @@ jobs:
             tail -n +2 "parts/$run/positions.csv" >> dataset/positions.csv
             rm -r "parts/$run"
           done
+      - name: Train the move network
+        if: inputs.policy == 'true'
+        run: |
+          python -I training/train_policy.py model policy/*
+          mv model/policy-report.md model/report.md
       - name: Train
+        if: inputs.policy != 'true'
         run: python -I training/train.py dataset model --epochs "${{ inputs.epochs || '15' }}" --hidden "${{ inputs.hidden || '128,64' }}"
       - run: |
           echo "Datasets: runs ${{ steps.run.outputs.id }}" >> model/report.md
@@ -85,4 +99,6 @@ jobs:
           git add .
           git -c user.name="github-actions[bot]" -c user.email="41898283+github-actions[bot]@users.noreply.github.com" \
             commit -qm "AI model from run ${{ github.run_id }} (${{ github.sha }})"
-          git push -qf "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}" ai-model
+          branch=${{ inputs.policy == 'true' && 'ai-policy' || 'ai-model' }}
+          git branch -m "$branch"
+          git push -qf "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}" "$branch"
