@@ -361,3 +361,24 @@ Remarques :
 - Plus de temps n'aide pas `neural` : la recherche reste limitée par les simulations au
   hasard. Pistes si l'on veut une IA plus forte : réentraîner sur les parties de `neural`,
   plus de parties, ou une recherche sans simulation au hasard (variante A).
+
+### Feuille de route, étape 2 : apprendre de ses propres parties (faite, sans gain)
+
+Deux itérations, du 19 au 20/12/2026 (calculs dans GitHub Actions) :
+
+| Itération | Nouvelles parties | Entraînement sur | Réseau : bon gagnant (formule) | Arène contre le réseau livré (32 parties, 0,5 s chacun) |
+|---|---|---|---|---|
+| 1 | 19 968, jouées par `neural` (surtout contre lui-même) | 40 000 parties | 77,5 % (73,7 %) | 19 victoires, 13 défaites, +0,8 point |
+| 2 | 19 943, jouées par le réseau de l'itération 1 | 60 000 parties | 77,3 % (73,7 %) | 12 victoires, 20 défaites, −1,4 point |
+
+- Valeur d'une avance achetée avec 2 ressources : le réseau de l'itération 2 lui donne
+  +0,1 à +1,7 point de probabilité de victoire, contre +4,4 à +5,2 pour la formule. Les
+  réseaux appris sur leurs propres parties valorisent de moins en moins les avances.
+- Mais l'arène ne montre **aucun gain net** : 19/32 puis 12/32 restent dans le hasard
+  d'une partie (sur 32 parties, l'écart typique dû au hasard est d'environ ±3 victoires).
+  Le réseau livré n'est donc pas remplacé.
+- Les réseaux sont gardés sur les branches `ai-model-gen1` et `ai-model-gen2`.
+- Lecture : le réseau juge déjà bien les positions, mais la force de l'IA reste limitée
+  par la recherche (simulations au hasard, coups candidats de l'IA d'origine). Les
+  pistes suivantes de la feuille de route (apprendre quels coups essayer, recherche
+  arborescente) visent ce point.
