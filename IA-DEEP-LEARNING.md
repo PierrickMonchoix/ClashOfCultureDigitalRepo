@@ -361,3 +361,47 @@ Remarques :
 - Plus de temps n'aide pas `neural` : la recherche reste limitée par les simulations au
   hasard. Pistes si l'on veut une IA plus forte : réentraîner sur les parties de `neural`,
   plus de parties, ou une recherche sans simulation au hasard (variante A).
+
+### Feuille de route, étape 2 : apprendre de ses propres parties (faite, sans gain)
+
+Deux itérations, du 19 au 20/12/2026 (calculs dans GitHub Actions) :
+
+| Itération | Nouvelles parties | Entraînement sur | Réseau : bon gagnant (formule) | Arène contre le réseau livré (32 parties, 0,5 s chacun) |
+|---|---|---|---|---|
+| 1 | 19 968, jouées par `neural` (surtout contre lui-même) | 40 000 parties | 77,5 % (73,7 %) | 19 victoires, 13 défaites, +0,8 point |
+| 2 | 19 943, jouées par le réseau de l'itération 1 | 60 000 parties | 77,3 % (73,7 %) | 12 victoires, 20 défaites, −1,4 point |
+
+- Valeur d'une avance achetée avec 2 ressources : le réseau de l'itération 2 lui donne
+  +0,1 à +1,7 point de probabilité de victoire, contre +4,4 à +5,2 pour la formule. Les
+  réseaux appris sur leurs propres parties valorisent de moins en moins les avances.
+- Mais l'arène ne montre **aucun gain net** : 19/32 puis 12/32 restent dans le hasard
+  d'une partie (sur 32 parties, l'écart typique dû au hasard est d'environ ±3 victoires).
+  Le réseau livré n'est donc pas remplacé.
+- Les réseaux sont gardés sur les branches `ai-model-gen1` et `ai-model-gen2`.
+- Lecture : le réseau juge déjà bien les positions, mais la force de l'IA reste limitée
+  par la recherche (simulations au hasard, coups candidats de l'IA d'origine). Les
+  pistes suivantes de la feuille de route (apprendre quels coups essayer, recherche
+  arborescente) visent ce point.
+
+### Feuille de route, étape 3 : apprendre quels coups essayer (faite, sans gain)
+
+Le 20/12/2026 (calculs dans GitHub Actions) :
+
+- Un coup est décrit par ce qu'il change dans l'encodage de la position. Un petit
+  réseau (2 999 entrées de position, 64 neurones) note chaque coup légal ; la recherche
+  ne simule ensuite que les K mieux notés (`neuralpK` dans l'arène).
+- Données : 942 443 décisions de `neural` contre lui-même (30 % des décisions de
+  ~20 000 parties), 12,7 coups légaux en moyenne. Le réseau apprend le coup que la
+  recherche a fini par choisir.
+- Sur des parties jamais vues, le coup choisi est en tête du réseau dans 36,1 % des cas
+  (33,9 % avec l'ordre actuel), dans ses 3 premiers dans 66,4 % des cas (63,2 %).
+- Arène contre `neural` (32 parties, 0,5 s chacun) : K = 6 donne 16 victoires, 2 nuls,
+  14 défaites (−0,5 point en moyenne) ; K = 4 donne 16 victoires, 1 nul, 15 défaites
+  (−0,4 point). **Aucun gain net** : le jeu n'est pas modifié (`ai-policy.bin` reste
+  vide et le niveau Neural n'utilise pas ce réseau).
+- Le réseau est gardé sur la branche `ai-policy`, l'outillage reste en place
+  (`policy_rate` d'ai-dataset, `policy` d'ai-train, `a_policy_ref` d'ai-arena).
+- Lecture : l'ordre actuel des coups (par le réseau d'évaluation) est déjà presque aussi
+  bon, et avec 12 à 13 coups légaux en moyenne la recherche les essaie déjà presque
+  tous. La force reste limitée par la qualité des simulations, pas par le choix des
+  coups à simuler.

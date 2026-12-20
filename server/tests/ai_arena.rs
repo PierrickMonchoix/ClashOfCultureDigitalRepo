@@ -5,8 +5,12 @@
 //! `ARENA_A` and `ARENA_B`, given as `level:think_ms` (for example `neural:1250` and
 //! `master:5000`: the app's times divided by 4). Seats alternate. Settings:
 //! `ARENA_FIRST_SEED`, `ARENA_GAMES`, `ARENA_THREADS` (default: number of cores).
+//! `ARENA_A_MODEL`, `ARENA_B_MODEL`: network files of the neural AIs (default: the
+//! compiled-in one), to compare two networks. A level `neuralpK` is the neural AI whose
+//! move network keeps the K best moves to simulate; `ARENA_A_POLICY`, `ARENA_B_POLICY`:
+//! its move network files (default: the compiled-in one).
 
-use server::ai_net::ValueNet;
+use server::ai_net::{PolicyNet, ValueNet};
 use server::ai_offline::{Level, OfflineAi};
 use server::game::{Game, GameState};
 use server::game_setup::{GameSetupBuilder, setup_game};
@@ -48,8 +52,16 @@ fn network_fits_the_position_encoding() {
     println!("2 evaluations in {:?}", start.elapsed());
 }
 
-fn parse(spec: &str) -> (Level, f64) {
+/// Level, thinking time, and for `neuralpK` the number of moves the move network keeps.
+fn parse(spec: &str) -> (Level, f64, Option<usize>) {
     let (level, ms) = spec.split_once(':').expect("level:think_ms");
+    if let Some(k) = level.strip_prefix("neuralp") {
+        return (
+            Level::Neural,
+            ms.parse().expect("think_ms"),
+            Some(k.parse().expect("neuralpK")),
+        );
+    }
     let level = match level {
         "medium" => Level::Medium,
         "hard" => Level::Hard,
@@ -58,7 +70,7 @@ fn parse(spec: &str) -> (Level, f64) {
         "neural" => Level::Neural,
         _ => panic!("unknown level {level}"),
     };
-    (level, ms.parse().expect("think_ms"))
+    (level, ms.parse().expect("think_ms"), None)
 }
 
 #[test]
@@ -72,6 +84,26 @@ fn arena() {
         "ARENA_THREADS",
         std::thread::available_parallelism().map_or(1, usize::from),
     );
+    let model = |name: &str| {
+        std::env::var(name)
+            .ok()
+            .filter(|p| !p.is_empty())
+            .map(|path| {
+                ValueNet::load(std::path::Path::new(&path), &new_game(1))
+                    .unwrap_or_else(|| panic!("{name}: no network for this position encoding"))
+            })
+    };
+    let (a_net, b_net) = (model("ARENA_A_MODEL"), model("ARENA_B_MODEL"));
+    let policy = |name: &str| {
+        std::env::var(name)
+            .ok()
+            .filter(|p| !p.is_empty())
+            .map(|path| {
+                PolicyNet::load(std::path::Path::new(&path), &new_game(1))
+                    .unwrap_or_else(|| panic!("{name}: no move network for this position encoding"))
+            })
+    };
+    let (a_policy, b_policy) = (policy("ARENA_A_POLICY"), policy("ARENA_B_POLICY"));
     std::panic::set_hook(Box::new(|_| {}));
     let next = AtomicU64::new(first);
     std::thread::scope(|scope| {
@@ -86,14 +118,20 @@ fn arena() {
                     let mut game = new_game(seed);
                     let mut ais: Vec<OfflineAi> = (0..game.players.len())
                         .map(|p| {
-                            let (level, ms) = match p {
-                                _ if p == a_seat => a,
-                                0 | 1 => b,
-                                _ => (Level::Easy, 0.0),
+                            let ((level, ms, keep), net, policy_net) = match p {
+                                _ if p == a_seat => (a, a_net, a_policy),
+                                0 | 1 => (b, b_net, b_policy),
+                                _ => ((Level::Easy, 0.0, None), None, None),
                             };
                             let mut ai =
                                 OfflineAi::new(p, level, u128::from(seed) * 10 + p as u128);
                             ai.search.think_ms = ms;
+                            ai.value_net = net;
+                            ai.policy_net = policy_net;
+                            if let Some(k) = keep {
+                                ai.search.policy = true;
+                                ai.search.max_moves = k;
+                            }
                             ai
                         })
                         .collect();

@@ -130,6 +130,15 @@ impl ValueNet {
         .as_ref()
     }
 
+    /// A network read from a file, if it was trained for this game's position encoding
+    /// (kept for the whole program: to compare networks in tests).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn load(path: &std::path::Path, game: &Game) -> Option<&'static ValueNet> {
+        let net = ValueNet::parse(&std::fs::read(path).ok()?)?;
+        net.fits(game).then(|| &*Box::leak(Box::new(net)))
+    }
+
     /// Whether the network was trained with this game's position encoding.
     #[must_use]
     pub fn fits(&self, game: &Game) -> bool {
@@ -169,5 +178,128 @@ impl ValueNet {
             h = next;
         }
         1.0 / (1.0 + (-f64::from(h[0])).exp())
+    }
+}
+
+static POLICY_MODEL: &[u8] = include_bytes!("../assets/ai-policy.bin");
+
+/// Move network: which legal moves are worth simulating. A move is described by what it
+/// changes in the encoded position ([`crate::ai_features`]), so every kind of move (unit
+/// moves, buildings, advances, cards...) is read the same way.
+///
+/// logit(move) = v · relu(A · delta + B · position + c), trained by
+/// `training/train_policy.py` to give the highest logit to the move the search chose.
+pub struct PolicyNet {
+    hidden: usize,
+    inv_scale: Vec<f32>,
+    inv_delta_scale: Vec<f32>,
+    /// Input major (`inputs` x `hidden`).
+    a: Vec<f32>,
+    b: Vec<f32>,
+    c: Vec<f32>,
+    v: Vec<f32>,
+    hash: [u8; 32],
+}
+
+impl PolicyNet {
+    /// Reads a model in the format written by `training/train_policy.py`.
+    #[must_use]
+    #[allow(clippy::many_single_char_names)]
+    pub fn parse(bytes: &[u8]) -> Option<PolicyNet> {
+        let mut r = Reader { bytes, pos: 0 };
+        if r.take(8)? != [b'C', b'O', b'C', b'P', b'1', 0, 0, 0] {
+            return None;
+        }
+        let (inputs, hidden) = (r.u32()?, r.u32()?);
+        let hash: [u8; 32] = r.take(32)?.try_into().ok()?;
+        let inv = |v: Vec<f32>| v.iter().map(|s| 1.0 / s).collect::<Vec<_>>();
+        let inv_scale = inv(r.f32s(inputs)?);
+        let inv_delta_scale = inv(r.f32s(inputs)?);
+        let transposed = |r: &mut Reader| -> Option<Vec<f32>> {
+            let stored = r.f16s(inputs * hidden)?;
+            let mut w = vec![0.0; inputs * hidden];
+            for o in 0..hidden {
+                for i in 0..inputs {
+                    w[i * hidden + o] = stored[o * inputs + i];
+                }
+            }
+            Some(w)
+        };
+        let a = transposed(&mut r)?;
+        let b = transposed(&mut r)?;
+        let c = r.f32s(hidden)?;
+        let v = r.f32s(hidden)?;
+        (r.pos == bytes.len()).then_some(PolicyNet {
+            hidden,
+            inv_scale,
+            inv_delta_scale,
+            a,
+            b,
+            c,
+            v,
+            hash,
+        })
+    }
+
+    /// The compiled-in move network, if it was trained for this game's position encoding.
+    #[must_use]
+    pub fn get(game: &Game) -> Option<&'static PolicyNet> {
+        static NET: OnceLock<Option<PolicyNet>> = OnceLock::new();
+        NET.get_or_init(|| {
+            let net = PolicyNet::parse(POLICY_MODEL)?;
+            net.fits(game).then_some(net)
+        })
+        .as_ref()
+    }
+
+    /// A move network read from a file (kept for the whole program: for tests).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn load(path: &std::path::Path, game: &Game) -> Option<&'static PolicyNet> {
+        let net = PolicyNet::parse(&std::fs::read(path).ok()?)?;
+        net.fits(game).then(|| &*Box::leak(Box::new(net)))
+    }
+
+    /// Whether the network was trained with this game's position encoding.
+    #[must_use]
+    pub fn fits(&self, game: &Game) -> bool {
+        let names = feature_names(game).join("\n") + "\n";
+        Sha256::digest(names.as_bytes()).as_slice() == self.hash
+            && names.lines().count() == self.inv_scale.len()
+    }
+
+    /// A score for each move (higher: more worth simulating), from the position before
+    /// and what each move changes.
+    #[must_use]
+    pub fn logits(&self, before: &[u8], deltas: &[Vec<(u16, i16)>]) -> Vec<f64> {
+        let h = self.hidden;
+        let mut base = self.c.clone();
+        for (i, &x) in before.iter().enumerate() {
+            if x != 0 {
+                let x = f32::from(x) * self.inv_scale[i];
+                for (bj, wj) in base.iter_mut().zip(&self.b[i * h..(i + 1) * h]) {
+                    *bj += x * wj;
+                }
+            }
+        }
+        deltas
+            .iter()
+            .map(|delta| {
+                let mut z = base.clone();
+                for &(i, d) in delta {
+                    let i = usize::from(i);
+                    let d = f32::from(d) * self.inv_delta_scale[i];
+                    for (zj, wj) in z.iter_mut().zip(&self.a[i * h..(i + 1) * h]) {
+                        *zj += d * wj;
+                    }
+                }
+                f64::from(
+                    z.iter()
+                        .zip(&self.v)
+                        .map(|(zj, vj)| zj.max(0.0) * vj)
+                        .sum::<f32>(),
+                )
+            })
+            .collect()
     }
 }

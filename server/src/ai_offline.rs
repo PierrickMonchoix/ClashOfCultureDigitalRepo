@@ -22,8 +22,9 @@
 
 use crate::action::{Action, ActionType};
 use crate::ai_actions::AiActions;
+use crate::ai_features::encode;
 use crate::ai_missions::ActiveMissions;
-use crate::ai_net::ValueNet;
+use crate::ai_net::{PolicyNet, ValueNet};
 use crate::city::MoodState;
 use crate::game::{Game, GameContext, GameState};
 use crate::movement::MovementAction;
@@ -88,6 +89,8 @@ pub struct Search {
     pub common_seeds: bool,
     /// How a simulation's final position is judged (when `horizon` is set).
     pub judge: Judge,
+    /// The move network chooses which moves are simulated (before `max_moves` applies).
+    pub policy: bool,
 }
 
 impl Search {
@@ -98,6 +101,7 @@ impl Search {
         horizon: None,
         common_seeds: false,
         judge: Judge::Strength,
+        policy: false,
     };
     /// Simulations stopped after 100 moves (about 4 rounds of a 2-player game) are cheaper
     /// and less noisy than complete games. With 2.5 times the expert's time (accelerated
@@ -110,6 +114,7 @@ impl Search {
         horizon: Some(MASTER_HORIZON),
         common_seeds: false,
         judge: Judge::Strength,
+        policy: false,
     };
     /// Simulations of 20 moves judged by the network: a position judged by the network is
     /// worth many random games, so a quarter of the master's time is enough.
@@ -120,6 +125,7 @@ impl Search {
         horizon: Some(NEURAL_HORIZON),
         common_seeds: false,
         judge: Judge::Network,
+        policy: false,
     };
 }
 
@@ -135,8 +141,17 @@ pub struct OfflineAi {
     max_candidates: Option<usize>,
     /// Position weights of the hard AI.
     pub weights: Weights,
-    /// Monte Carlo settings (expert and master AIs).
+    /// Monte Carlo settings (expert, master and neural AIs).
     pub search: Search,
+    /// Another network than the compiled-in one (to compare networks in tests).
+    pub value_net: Option<&'static ValueNet>,
+    /// Another move network than the compiled-in one (to compare networks in tests).
+    pub policy_net: Option<&'static PolicyNet>,
+    /// When set, Monte Carlo decisions are recorded here (training data for the move
+    /// network): the position, what each legal move changes, and the move chosen.
+    pub trace: Option<Vec<DecisionTrace>>,
+    #[allow(clippy::type_complexity)]
+    pending_trace: Option<(Vec<u8>, Vec<(Action, Vec<(u16, i16)>)>)>,
     rng: Rng,
     actions: AiActions,
     missions: Option<ActiveMissions>,
@@ -160,6 +175,10 @@ impl OfflineAi {
             rng,
             actions: AiActions::new(),
             missions: None,
+            value_net: None,
+            policy_net: None,
+            trace: None,
+            pending_trace: None,
         }
     }
 
@@ -193,13 +212,27 @@ impl OfflineAi {
                 }
                 best.map(|(_, action)| action)
             }
-            Level::Expert | Level::Master | Level::Neural => self.monte_carlo(game, candidates),
+            Level::Expert | Level::Master | Level::Neural => {
+                let action = self.monte_carlo(game, candidates);
+                if let (Some(trace), Some((before, moves)), Some(chosen)) =
+                    (&mut self.trace, self.pending_trace.take(), &action)
+                    && let Some(chosen) = moves.iter().position(|(a, _)| a == chosen)
+                {
+                    trace.push(DecisionTrace {
+                        before,
+                        deltas: moves.into_iter().map(|(_, d)| d).collect(),
+                        chosen,
+                    });
+                }
+                action
+            }
         }
     }
 
     /// Expert AI: the Monte Carlo method of [`crate::ai`], single threaded and time boxed.
     /// Every legal move is judged by simulating games to the end with random moves; after
     /// each round the worse half is dropped, and the best average wins.
+    #[allow(clippy::too_many_lines)]
     fn monte_carlo(&mut self, game: &Game, mut candidates: Vec<Action>) -> Option<Action> {
         let player = self.player_index;
         let start = now_ms();
@@ -221,13 +254,44 @@ impl OfflineAi {
         // simulated, so that slow devices still give each of them a few games within the
         // time budget.
         let mut scored = self.scored_moves(game, unique);
-        if self.search.judge == Judge::Network
-            && let Some(net) = ValueNet::get(game)
-        {
+        let net = if self.search.judge == Judge::Network {
+            self.value_net.or_else(|| ValueNet::get(game))
+        } else {
+            None
+        };
+        if let Some(net) = net {
             for (score, action, after) in &mut scored {
                 *score = net.win_probability(after, player) + self.movement_bonus(action) / 100.0;
             }
             scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+        }
+        self.pending_trace = None;
+        if (self.trace.is_some() || self.search.policy) && scored.len() > 1 {
+            let before = encode(game, player);
+            let mut deltas: Vec<Vec<(u16, i16)>> = scored
+                .iter()
+                .map(|(_, _, after)| move_delta(&before, &encode(after, player)))
+                .collect();
+            let policy = if self.search.policy {
+                self.policy_net.or_else(|| PolicyNet::get(game))
+            } else {
+                None
+            };
+            if let Some(policy) = policy {
+                // The move network's favourites first.
+                let logits = policy.logits(&before, &deltas);
+                let mut order: Vec<usize> = (0..scored.len()).collect();
+                order.sort_by(|&a, &b| logits[b].total_cmp(&logits[a]));
+                let mut s: Vec<Option<(f64, Action, Game)>> =
+                    scored.into_iter().map(Some).collect();
+                let mut d: Vec<Option<Vec<(u16, i16)>>> = deltas.into_iter().map(Some).collect();
+                scored = order.iter().map(|&i| s[i].take().expect("once")).collect();
+                deltas = order.iter().map(|&i| d[i].take().expect("once")).collect();
+            }
+            if self.trace.is_some() {
+                let actions = scored.iter().map(|(_, a, _)| a.clone());
+                self.pending_trace = Some((before, actions.zip(deltas).collect()));
+            }
         }
         let mut moves: Vec<(Action, Game)> = scored
             .into_iter()
@@ -269,7 +333,7 @@ impl OfflineAi {
                         after,
                         players_missions.clone(),
                         search.horizon,
-                        search.judge,
+                        net,
                     );
                     runs += 1;
                 }
@@ -323,6 +387,10 @@ impl OfflineAi {
             rng: self.rng.clone(),
             actions: AiActions::new(),
             missions: self.missions.clone(),
+            value_net: self.value_net,
+            policy_net: self.policy_net,
+            trace: None,
+            pending_trace: None,
         };
         self.rng.next_seed();
         play_turn(&mut planner, game)
@@ -526,7 +594,7 @@ fn rollout_score(
     after: &Game,
     mut missions: Vec<ActiveMissions>,
     horizon: Option<usize>,
-    judge: Judge,
+    net: Option<&ValueNet>,
 ) -> f64 {
     let mut game = Game::from_data(after.cloned_data(), after.cache.clone(), GameContext::AI);
     let mut ai = AiActions::new();
@@ -552,9 +620,7 @@ fn rollout_score(
             .fold(0.0, f64::max);
         return points(&game.players[player]) - best_opponent;
     }
-    if judge == Judge::Network
-        && let Some(net) = ValueNet::get(&game)
-    {
+    if let Some(net) = net {
         if !matches!(game.state, GameState::Finished) {
             return net.win_probability(&game, player);
         }
@@ -652,6 +718,28 @@ fn forced_actions(game: &Game) -> Vec<Action> {
             Action::Movement(MovementAction::Stop),
         ]
     }
+}
+
+/// One decision of a Monte Carlo AI, recorded to train the move network.
+#[derive(Clone, Debug)]
+pub struct DecisionTrace {
+    /// The position before the move ([`encode`]).
+    pub before: Vec<u8>,
+    /// For each legal move: the values it changes (index, new value - old value).
+    pub deltas: Vec<Vec<(u16, i16)>>,
+    /// Index of the move played.
+    pub chosen: usize,
+}
+
+/// What a move changes in the encoded position: (index, after - before) where different.
+fn move_delta(before: &[u8], after: &[u8]) -> Vec<(u16, i16)> {
+    before
+        .iter()
+        .zip(after)
+        .enumerate()
+        .filter(|(_, (b, a))| b != a)
+        .map(|(i, (b, a))| (i as u16, i16::from(*a) - i16::from(*b)))
+        .collect()
 }
 
 /// Plays `action` on a copy of the game; `None` if the engine refuses it.

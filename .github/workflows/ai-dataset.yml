@@ -20,8 +20,17 @@ on:
         description: "No new game after this many minutes, per job"
         default: "300"
       expert_ms:
-        description: "Thinking time of the 'difficile' AI per decision (ms)"
+        description: "Thinking time of the 'difficile' and neural AIs per decision (ms)"
         default: "400"
+      matchups:
+        description: "Games, e.g. neural-neural,neural-difficile (empty: facile, moyen, difficile)"
+        default: ""
+      model_ref:
+        description: "Branch whose ai-value.bin the neural AI uses (empty: the compiled-in one)"
+        default: ""
+      policy_rate:
+        description: "Share of the neural AI's decisions recorded for the move network (0: none)"
+        default: "0"
   # Smoke run: a few games, to check the generator works.
   pull_request:
     paths:
@@ -42,6 +51,9 @@ env:
   FIRST_SEED: ${{ inputs.first_seed || '1' }}
   MAX_MINUTES: ${{ inputs.max_minutes || '10' }}
   EXPERT_MS: ${{ inputs.expert_ms || '400' }}
+  MATCHUPS: ${{ inputs.matchups }}
+  MODEL_REF: ${{ inputs.model_ref }}
+  POLICY_RATE: ${{ inputs.policy_rate || '0' }}
 
 jobs:
   build:
@@ -60,10 +72,15 @@ jobs:
           bin=$(cargo test --release --test ai_dataset --no-run --message-format=json \
             | jq -r 'select(.executable != null and .target.name == "ai_dataset") | .executable')
           mkdir -p ../dist && cp "$bin" ../dist/ai_dataset
+      - name: Network of the neural AI
+        if: env.MODEL_REF != ''
+        run: |
+          git fetch --depth 1 origin "$MODEL_REF"
+          git show FETCH_HEAD:ai-value.bin > dist/ai-value.bin
       - uses: actions/upload-artifact@v4
         with:
           name: generator
-          path: dist/ai_dataset
+          path: dist/
           retention-days: 1
       - id: matrix
         run: echo "matrix=$(seq 0 $((JOBS - 1)) | jq -cs .)" >> "$GITHUB_OUTPUT"
@@ -91,8 +108,11 @@ jobs:
         run: |
           export DATASET_FIRST_SEED=$((DATASET_FIRST_SEED + PART * DATASET_GAMES))
           chmod +x ai_dataset
+          if [ -n "$MATCHUPS" ]; then export DATASET_MATCHUPS="$MATCHUPS"; fi
+          if [ -f ai-value.bin ]; then export DATASET_MODEL="$PWD/ai-value.bin"; fi
+          export DATASET_POLICY_RATE="$POLICY_RATE"
           ./ai_dataset generate_dataset --ignored --exact --nocapture | tail -n 40
-          gzip -9 out/positions.bin
+          gzip -9 out/positions.bin out/policy.bin
       - uses: actions/upload-artifact@v4
         with:
           name: part-${{ matrix.part }}
@@ -119,13 +139,14 @@ jobs:
           for p in $parts; do
             cmp -s "$p/features.txt" dataset/features.txt || { echo "$p: other features"; exit 1; }
             zcat "$p/positions.bin.gz" >> dataset/positions.bin
+            zcat "$p/policy.bin.gz" >> dataset/policy.bin
             tail -n +2 "$p/positions.csv" >> dataset/positions.csv
             tail -n +2 "$p/games.csv" >> dataset/games.csv
           done
           features=$(wc -l < dataset/features.txt)
           rows=$(($(wc -l < dataset/positions.csv) - 1))
           test "$(stat -c %s dataset/positions.bin)" -eq $((rows * features))
-          gzip -9 dataset/positions.bin
+          gzip -9 dataset/positions.bin dataset/policy.bin
           {
             echo "## AI dataset"
             echo

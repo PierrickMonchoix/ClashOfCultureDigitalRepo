@@ -4,6 +4,28 @@
 name: AI arena
 
 on:
+  # By hand: one setting, A against B, 32 games. A model ref is a branch whose
+  # ai-value.bin the neural AI uses (empty: the compiled-in network).
+  workflow_dispatch:
+    inputs:
+      a:
+        description: "AI A (level:think_ms)"
+        default: "neural:500"
+      a_model_ref:
+        description: "Network of A: branch holding ai-value.bin (empty: compiled-in)"
+        default: "ai-model"
+      b:
+        description: "AI B (level:think_ms)"
+        default: "neural:500"
+      b_model_ref:
+        description: "Network of B (empty: compiled-in)"
+        default: ""
+      a_policy_ref:
+        description: "Move network of A (level neuralpK): branch holding ai-policy.bin"
+        default: ""
+      b_policy_ref:
+        description: "Move network of B (empty: compiled-in)"
+        default: ""
   pull_request:
     paths:
       - ".github/workflows/ai-arena.yml"
@@ -22,6 +44,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      configs: ${{ steps.configs.outputs.configs }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: jdx/mise-action@94c60b39bc2d90ab2f9bab27f38d3cc4812c1834 # v5.1.0
@@ -34,10 +58,38 @@ jobs:
           bin=$(cargo test --release --test ai_arena --no-run --message-format=json \
             | jq -r 'select(.executable != null and .target.name == "ai_arena") | .executable')
           mkdir -p ../dist && cp "$bin" ../dist/ai_arena
+      - name: Networks and settings
+        id: configs
+        env:
+          A: ${{ inputs.a }}
+          B: ${{ inputs.b }}
+          A_REF: ${{ inputs.a_model_ref }}
+          B_REF: ${{ inputs.b_model_ref }}
+          A_POLICY: ${{ inputs.a_policy_ref }}
+          B_POLICY: ${{ inputs.b_policy_ref }}
+        run: |
+          for side in A B; do
+            ref=$([ $side = A ] && echo "$A_REF" || echo "$B_REF")
+            if [ -n "$ref" ]; then
+              git fetch --depth 1 origin "$ref"
+              git show FETCH_HEAD:ai-value.bin > "dist/model-$side.bin"
+            fi
+            ref=$([ $side = A ] && echo "$A_POLICY" || echo "$B_POLICY")
+            if [ -n "$ref" ]; then
+              git fetch --depth 1 origin "$ref"
+              git show FETCH_HEAD:ai-policy.bin > "dist/policy-$side.bin"
+            fi
+          done
+          if [ -n "$A" ]; then
+            configs=$(jq -cn --arg a "$A" --arg b "$B" '[{name: "custom", a: $a, b: $b}]')
+          else
+            configs='[{"name":"neural-quarter-time","a":"neural:500","b":"master:2000"},{"name":"neural-same-time","a":"neural:2000","b":"master:2000"}]'
+          fi
+          echo "configs=$configs" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: arena
-          path: dist/ai_arena
+          path: dist/
           retention-days: 1
 
   play:
@@ -47,11 +99,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # A: neural with a quarter of the master's time (the app: 5 s against 20 s).
-        # B: same time for both.
-        config:
-          - { name: "neural-quarter-time", a: "neural:500", b: "master:2000" }
-          - { name: "neural-same-time", a: "neural:2000", b: "master:2000" }
+        # On pull requests: neural with a quarter of the master's time (the app: 5 s
+        # against 20 s), and the same time for both.
+        config: ${{ fromJSON(needs.build.outputs.configs) }}
         part: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/download-artifact@v4
@@ -67,6 +117,10 @@ jobs:
         run: |
           export ARENA_FIRST_SEED=$((1000 + PART * 4))
           chmod +x ai_arena
+          if [ -f model-A.bin ]; then export ARENA_A_MODEL="$PWD/model-A.bin"; fi
+          if [ -f model-B.bin ]; then export ARENA_B_MODEL="$PWD/model-B.bin"; fi
+          if [ -f policy-A.bin ]; then export ARENA_A_POLICY="$PWD/policy-A.bin"; fi
+          if [ -f policy-B.bin ]; then export ARENA_B_POLICY="$PWD/policy-B.bin"; fi
           ./ai_arena arena --ignored --exact --nocapture | grep '^RESULT' | tee results.txt
       - uses: actions/upload-artifact@v4
         with:
@@ -86,11 +140,11 @@ jobs:
       - name: Summary
         run: |
           {
-            echo "## AI arena: neural (A) against master (B)"
+            echo "## AI arena: A against B"
             echo
             echo "| Setting | Games | A wins | Draws | B wins | Average margin (A - B) | Slowest move A / B (s) | Stuck |"
             echo "|---|---|---|---|---|---|---|---|"
-            for name in neural-quarter-time neural-same-time; do
+            for name in $(ls results | sed -E 's/^results-(.*)-[0-9]+$/\1/' | sort -u); do
               cat results/results-$name-*/results.txt | awk -v name="$name" '
                 $3 == "stuck" { stuck++; next }
                 { n++; m += $3 - $4; if ($3 > $4) w++; else if ($3 < $4) l++; else d++
