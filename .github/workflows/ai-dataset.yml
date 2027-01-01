@@ -31,6 +31,9 @@ on:
       policy_rate:
         description: "Share of the neural AI's decisions recorded for the move network (0: none)"
         default: "0"
+      hand:
+        description: "1: also record the player's own hand (networks trained with the hand)"
+        default: "0"
   # Smoke run: a few games, to check the generator works.
   pull_request:
     paths:
@@ -54,6 +57,7 @@ env:
   MATCHUPS: ${{ inputs.matchups }}
   MODEL_REF: ${{ inputs.model_ref }}
   POLICY_RATE: ${{ inputs.policy_rate || '0' }}
+  HAND: ${{ inputs.hand || '0' }}
 
 jobs:
   build:
@@ -111,6 +115,7 @@ jobs:
           if [ -n "$MATCHUPS" ]; then export DATASET_MATCHUPS="$MATCHUPS"; fi
           if [ -f ai-value.bin ]; then export DATASET_MODEL="$PWD/ai-value.bin"; fi
           export DATASET_POLICY_RATE="$POLICY_RATE"
+          export DATASET_HAND="$HAND"
           ./ai_dataset generate_dataset --ignored --exact --nocapture | tail -n 40
           gzip -9 out/positions.bin out/policy.bin
       - uses: actions/upload-artifact@v4
