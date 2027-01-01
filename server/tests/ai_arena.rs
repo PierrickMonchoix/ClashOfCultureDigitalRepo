@@ -62,6 +62,14 @@ fn parse(spec: &str) -> (Level, f64, Option<usize>) {
             Some(k.parse().expect("neuralpK")),
         );
     }
+    if let Some(w) = level.strip_prefix("plannerow") {
+        // Same, and the opponent's answer is played before judging (fourth value: 1).
+        return (
+            Level::Planner,
+            ms.parse().expect("think_ms"),
+            Some(w.parse::<usize>().expect("plannerowN") + 1000),
+        );
+    }
     if let Some(w) = level.strip_prefix("plannerw") {
         // The planner with a beam at most `w` wide (third value: rounds).
         return (
@@ -138,7 +146,12 @@ fn arena() {
                             ai.value_net = net;
                             ai.policy_net = policy_net;
                             match (keep, level) {
-                                (Some(w), Level::Planner) => ai.search.rounds = w,
+                                (Some(w), Level::Planner) => {
+                                    ai.search.rounds = w % 1000;
+                                    if w >= 1000 {
+                                        ai.search.horizon = Some(1);
+                                    }
+                                }
                                 (Some(k), _) => {
                                     ai.search.policy = true;
                                     ai.search.max_moves = k;

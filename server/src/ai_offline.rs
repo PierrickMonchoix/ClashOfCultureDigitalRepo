@@ -139,7 +139,8 @@ impl Search {
         policy: false,
     };
     /// The planner only uses the thinking time and the network (`max_moves`: at most this
-    /// many first moves are planned, the network's favourites; `rounds`: widest beam).
+    /// many first moves are planned, the network's favourites; `rounds`: widest beam;
+    /// `horizon`: `Some` to also play the next player's turn before judging).
     pub const PLANNER: Search = Search {
         think_ms: PLANNER_THINK_MS,
         max_moves: EXPERT_MAX_MOVES,
@@ -399,7 +400,7 @@ impl OfflineAi {
             .clone()
             .unwrap_or_else(|| ActiveMissions::new(game, player, &mut self.rng, None));
         let mut firsts: Vec<(f64, Action, Game)> = Vec::new();
-        for action in self.plan_moves(game, &mut missions, candidates) {
+        for action in self.plan_moves(game, &mut missions, candidates, player) {
             if let Some(after) = play(game, &action, player) {
                 let p = net.win_probability(&after, player) + self.movement_bonus(&action) / 100.0;
                 firsts.push((p, action, after));
@@ -419,7 +420,10 @@ impl OfflineAi {
                 if (width > 1 || j >= 2) && now_ms() - start > self.search.think_ms {
                     break 'widen;
                 }
-                let end = self.plan_turn(net, after, &missions, width);
+                let (mut end, end_game) = self.plan_turn(net, after, &missions, width, player);
+                if self.search.horizon.is_some() {
+                    end = self.answer(net, &end_game);
+                }
                 best[j] = best[j].max(end);
             }
             width *= 2;
@@ -430,6 +434,19 @@ impl OfflineAi {
             .map(|(i, _)| firsts.swap_remove(i).1)
     }
 
+    /// The AI's probability of winning (by the network) after the next player's greedy
+    /// turn: each of their moves is the one the network likes best for them.
+    fn answer(&mut self, net: &ValueNet, game: &Game) -> f64 {
+        let player = self.player_index;
+        let next = game.active_player();
+        if matches!(game.state, GameState::Finished) || next == player {
+            return net.win_probability(game, player);
+        }
+        let missions = ActiveMissions::new(game, next, &mut self.rng, None);
+        let (_, end) = self.plan_turn(net, game, &missions, 1, next);
+        net.win_probability(&end, player)
+    }
+
     /// The best end of turn found from `game` (the network's probability that the AI wins),
     /// keeping the `width` most promising turns at each step.
     fn plan_turn(
@@ -438,15 +455,15 @@ impl OfflineAi {
         game: &Game,
         missions: &ActiveMissions,
         width: usize,
-    ) -> f64 {
-        let player = self.player_index;
+        player: usize,
+    ) -> (f64, Game) {
         let round = (game.age, game.round);
         let turn_over = |g: &Game| {
             matches!(g.state, GameState::Finished)
                 || g.active_player() != player
                 || (g.age, g.round) != round
         };
-        let mut best = f64::MIN;
+        let mut best: (f64, Option<Game>) = (f64::MIN, None);
         let mut beam: Vec<(f64, Game, ActiveMissions)> = vec![(
             net.win_probability(game, player),
             game.clone(),
@@ -456,10 +473,12 @@ impl OfflineAi {
             let mut next: Vec<(f64, Game, ActiveMissions)> = Vec::new();
             for (score, game, mut missions) in beam {
                 if turn_over(&game) || depth == PLANNER_TURN_DEPTH {
-                    best = best.max(score);
+                    if score > best.0 {
+                        best = (score, Some(game));
+                    }
                     continue;
                 }
-                let moves = self.plan_moves(&game, &mut missions, Vec::new());
+                let moves = self.plan_moves(&game, &mut missions, Vec::new(), player);
                 let before = next.len();
                 for action in moves {
                     if let Some(after) = play(&game, &action, player) {
@@ -474,8 +493,8 @@ impl OfflineAi {
                         next.push((p + bonus, after, missions.clone()));
                     }
                 }
-                if next.len() == before {
-                    best = best.max(score);
+                if next.len() == before && score > best.0 {
+                    best = (score, Some(game));
                 }
             }
             if next.is_empty() {
@@ -485,7 +504,7 @@ impl OfflineAi {
             next.truncate(width);
             beam = next;
         }
-        best
+        (best.0, best.1.unwrap_or_else(|| game.clone()))
     }
 
     /// Moves considered by the planner: the original AI's move list (with unit missions),
@@ -495,8 +514,8 @@ impl OfflineAi {
         game: &Game,
         missions: &mut ActiveMissions,
         fallback: Vec<Action>,
+        player: usize,
     ) -> Vec<Action> {
-        let player = self.player_index;
         if crate::ai::can_move(game, player) {
             missions.update(game, &mut self.rng, None);
         }
