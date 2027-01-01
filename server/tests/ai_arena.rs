@@ -62,6 +62,14 @@ fn parse(spec: &str) -> (Level, f64, Option<usize>) {
             Some(k.parse().expect("neuralpK")),
         );
     }
+    if let Some(w) = level.strip_prefix("plannerw") {
+        // The planner with a beam at most `w` wide (third value: rounds).
+        return (
+            Level::Planner,
+            ms.parse().expect("think_ms"),
+            Some(w.parse().expect("plannerwN")),
+        );
+    }
     let level = match level {
         "medium" => Level::Medium,
         "hard" => Level::Hard,
@@ -129,9 +137,13 @@ fn arena() {
                             ai.search.think_ms = ms;
                             ai.value_net = net;
                             ai.policy_net = policy_net;
-                            if let Some(k) = keep {
-                                ai.search.policy = true;
-                                ai.search.max_moves = k;
+                            match (keep, level) {
+                                (Some(w), Level::Planner) => ai.search.rounds = w,
+                                (Some(k), _) => {
+                                    ai.search.policy = true;
+                                    ai.search.max_moves = k;
+                                }
+                                (None, _) => {}
                             }
                             ai
                         })

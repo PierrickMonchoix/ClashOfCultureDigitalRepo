@@ -139,11 +139,11 @@ impl Search {
         policy: false,
     };
     /// The planner only uses the thinking time and the network (`max_moves`: at most this
-    /// many first moves are planned, the network's favourites).
+    /// many first moves are planned, the network's favourites; `rounds`: widest beam).
     pub const PLANNER: Search = Search {
         think_ms: PLANNER_THINK_MS,
         max_moves: EXPERT_MAX_MOVES,
-        rounds: 1,
+        rounds: PLANNER_MAX_WIDTH,
         horizon: None,
         common_seeds: false,
         judge: Judge::Network,
@@ -412,7 +412,7 @@ impl OfflineAi {
         }
         let mut best = vec![f64::MIN; firsts.len()];
         let mut width = 1;
-        'widen: while width <= PLANNER_MAX_WIDTH {
+        'widen: while width <= self.search.rounds.max(1) {
             for (j, (_, _, after)) in firsts.iter().enumerate() {
                 // Out of time: the moves not planned yet (the network's least favourites
                 // after the first two) are left out.
