@@ -19,6 +19,9 @@
 //! - [`Level::Neural`] is the same search again, with short simulations whose final
 //!   position is judged by a neural network trained on AI games ([`crate::ai_net`]): the
 //!   probability of winning the game, instead of the points of the moment.
+//! - [`Level::Planner`] plays no random games: for each legal move, it builds the best
+//!   complete turns it can find (beam search, widened while time remains), and the network
+//!   judges the position at the end of each turn.
 
 use crate::action::{Action, ActionType};
 use crate::ai_actions::AiActions;
@@ -43,6 +46,7 @@ pub enum Level {
     Expert,
     Master,
     Neural,
+    Planner,
 }
 
 /// Expert AI: thinking time per decision, in milliseconds (wall clock: a slower device plays
@@ -62,6 +66,13 @@ const MASTER_HORIZON: usize = 100;
 pub const NEURAL_THINK_MS: f64 = 5000.0;
 /// Neural AI: moves played in each simulation before the network judges the position.
 const NEURAL_HORIZON: usize = 20;
+
+/// Planner AI: thinking time per decision, in milliseconds.
+pub const PLANNER_THINK_MS: f64 = 2000.0;
+/// Planner AI: at most this many moves are planned in one turn.
+const PLANNER_TURN_DEPTH: usize = 16;
+/// Planner AI: widest beam (turns kept per first move and step).
+const PLANNER_MAX_WIDTH: usize = 16;
 
 /// How the Monte Carlo AIs judge the position where a simulation stops.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,6 +138,17 @@ impl Search {
         judge: Judge::Network,
         policy: false,
     };
+    /// The planner only uses the thinking time and the network (`max_moves`: at most this
+    /// many first moves are planned, the network's favourites).
+    pub const PLANNER: Search = Search {
+        think_ms: PLANNER_THINK_MS,
+        max_moves: EXPERT_MAX_MOVES,
+        rounds: 1,
+        horizon: None,
+        common_seeds: false,
+        judge: Judge::Network,
+        policy: false,
+    };
 }
 
 /// Hard AI: moves explored to the end of the turn, and moves played in each exploration.
@@ -170,6 +192,7 @@ impl OfflineAi {
             search: match level {
                 Level::Master => Search::MASTER,
                 Level::Neural => Search::NEURAL,
+                Level::Planner => Search::PLANNER,
                 _ => Search::EXPERT,
             },
             rng,
@@ -212,6 +235,7 @@ impl OfflineAi {
                 }
                 best.map(|(_, action)| action)
             }
+            Level::Planner => self.plan(game, candidates),
             Level::Expert | Level::Master | Level::Neural => {
                 let action = self.monte_carlo(game, candidates);
                 if let (Some(trace), Some((before, moves)), Some(chosen)) =
@@ -356,6 +380,145 @@ impl OfflineAi {
             .map(|(i, _)| moves.swap_remove(i).0)
     }
 
+    /// Planner AI: for each legal move, the rest of the turn is planned by a beam search (at
+    /// each step, the `width` best turns so far by the network are continued), and the
+    /// network judges where each turn ends. The beam is widened (1, 2, 4...) while time
+    /// remains; the move with the best end of turn is played. No random games: the same
+    /// position always gets the same answer, and a first pass costs well under a second.
+    fn plan(&mut self, game: &Game, candidates: Vec<Action>) -> Option<Action> {
+        let player = self.player_index;
+        let Some(net) = self.value_net.or_else(|| ValueNet::get(game)) else {
+            return self.monte_carlo(game, candidates);
+        };
+        let start = now_ms();
+        if game.state == GameState::ChooseCivilization {
+            return candidates.into_iter().next();
+        }
+        let mut missions = self
+            .missions
+            .clone()
+            .unwrap_or_else(|| ActiveMissions::new(game, player, &mut self.rng, None));
+        let mut firsts: Vec<(f64, Action, Game)> = Vec::new();
+        for action in self.plan_moves(game, &mut missions, candidates) {
+            if let Some(after) = play(game, &action, player) {
+                let p = net.win_probability(&after, player) + self.movement_bonus(&action) / 100.0;
+                firsts.push((p, action, after));
+            }
+        }
+        firsts.sort_by(|a, b| b.0.total_cmp(&a.0));
+        firsts.truncate(self.search.max_moves);
+        if firsts.len() <= 1 {
+            return firsts.pop().map(|(_, a, _)| a);
+        }
+        let mut best = vec![f64::MIN; firsts.len()];
+        let mut width = 1;
+        'widen: while width <= PLANNER_MAX_WIDTH {
+            for (j, (_, _, after)) in firsts.iter().enumerate() {
+                // Out of time: the moves not planned yet (the network's least favourites
+                // after the first two) are left out.
+                if (width > 1 || j >= 2) && now_ms() - start > self.search.think_ms {
+                    break 'widen;
+                }
+                let end = self.plan_turn(net, after, &missions, width);
+                best[j] = best[j].max(end);
+            }
+            width *= 2;
+        }
+        best.iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .map(|(i, _)| firsts.swap_remove(i).1)
+    }
+
+    /// The best end of turn found from `game` (the network's probability that the AI wins),
+    /// keeping the `width` most promising turns at each step.
+    fn plan_turn(
+        &mut self,
+        net: &ValueNet,
+        game: &Game,
+        missions: &ActiveMissions,
+        width: usize,
+    ) -> f64 {
+        let player = self.player_index;
+        let round = (game.age, game.round);
+        let turn_over = |g: &Game| {
+            matches!(g.state, GameState::Finished)
+                || g.active_player() != player
+                || (g.age, g.round) != round
+        };
+        let mut best = f64::MIN;
+        let mut beam: Vec<(f64, Game, ActiveMissions)> = vec![(
+            net.win_probability(game, player),
+            game.clone(),
+            missions.clone(),
+        )];
+        for depth in 0..=PLANNER_TURN_DEPTH {
+            let mut next: Vec<(f64, Game, ActiveMissions)> = Vec::new();
+            for (score, game, mut missions) in beam {
+                if turn_over(&game) || depth == PLANNER_TURN_DEPTH {
+                    best = best.max(score);
+                    continue;
+                }
+                let moves = self.plan_moves(&game, &mut missions, Vec::new());
+                let before = next.len();
+                for action in moves {
+                    if let Some(after) = play(&game, &action, player) {
+                        let p = net.win_probability(&after, player);
+                        let bonus = if missions.missions.iter().any(|m| {
+                            matches!(&action, Action::Movement(a) if m.next_action.as_ref() == Some(a))
+                        }) {
+                            0.008
+                        } else {
+                            0.0
+                        };
+                        next.push((p + bonus, after, missions.clone()));
+                    }
+                }
+                if next.len() == before {
+                    best = best.max(score);
+                }
+            }
+            if next.is_empty() {
+                break;
+            }
+            next.sort_by(|a, b| b.0.total_cmp(&a.0));
+            next.truncate(width);
+            beam = next;
+        }
+        best
+    }
+
+    /// Moves considered by the planner: the original AI's move list (with unit missions),
+    /// or `fallback` if it has none, plus ending the turn; without duplicates.
+    fn plan_moves(
+        &mut self,
+        game: &Game,
+        missions: &mut ActiveMissions,
+        fallback: Vec<Action>,
+    ) -> Vec<Action> {
+        let player = self.player_index;
+        if crate::ai::can_move(game, player) {
+            missions.update(game, &mut self.rng, None);
+        }
+        let all = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            crate::ai::get_actions(&mut self.actions, game, missions)
+        }))
+        .unwrap_or_default();
+        let mut moves: Vec<Action> = if all.is_empty() {
+            fallback
+        } else {
+            all.into_iter().map(|(_, a)| a).collect()
+        };
+        moves.extend(forced_actions(game));
+        let mut unique: Vec<Action> = Vec::new();
+        for action in moves {
+            if !unique.contains(&action) {
+                unique.push(action);
+            }
+        }
+        unique
+    }
+
     /// Legal moves with the position they lead to, best first.
     fn scored_moves(&mut self, game: &Game, candidates: Vec<Action>) -> Vec<(f64, Action, Game)> {
         let player = self.player_index;
@@ -464,9 +627,12 @@ impl OfflineAi {
         let mut ordered = Vec::new();
         let max = self.max_candidates.unwrap_or(match self.level {
             Level::Easy => MAX_CANDIDATES_EASY,
-            Level::Medium | Level::Hard | Level::Expert | Level::Master | Level::Neural => {
-                MAX_CANDIDATES_MEDIUM
-            }
+            Level::Medium
+            | Level::Hard
+            | Level::Expert
+            | Level::Master
+            | Level::Neural
+            | Level::Planner => MAX_CANDIDATES_MEDIUM,
         });
         while !groups.is_empty() && ordered.len() < max {
             let weights = vec![1.0; groups.len()];
@@ -779,6 +945,7 @@ mod wasm {
                 "expert" => Level::Expert,
                 "master" => Level::Master,
                 "neural" => Level::Neural,
+                "planner" => Level::Planner,
                 // Not player-facing: only the app's own code chooses the level.
                 _ => panic!("Unknown AI level: {level}"),
             };

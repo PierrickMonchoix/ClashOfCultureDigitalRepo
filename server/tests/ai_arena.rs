@@ -68,6 +68,7 @@ fn parse(spec: &str) -> (Level, f64, Option<usize>) {
         "expert" => Level::Expert,
         "master" => Level::Master,
         "neural" => Level::Neural,
+        "planner" => Level::Planner,
         _ => panic!("unknown level {level}"),
     };
     (level, ms.parse().expect("think_ms"), None)

@@ -64,6 +64,7 @@ fn parse_level(name: &str) -> Level {
         "difficile" => Level::Expert,
         "tres_difficile" => Level::Master,
         "neural" | "neuronal" => Level::Neural,
+        "planificateur" => Level::Planner,
         _ => panic!("unknown level {name}"),
     }
 }
@@ -90,6 +91,7 @@ fn level_name(level: Level) -> &'static str {
         Level::Expert => "difficile",
         Level::Master => "tres_difficile",
         Level::Neural => "neuronal",
+        Level::Planner => "planificateur",
     }
 }
 
