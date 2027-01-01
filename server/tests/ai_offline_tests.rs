@@ -124,6 +124,7 @@ fn parse_search(s: &str) -> Search {
         judge: server::ai_offline::Judge::Strength,
         policy: false,
         wide: false,
+        rollout: server::ai_offline::Rollout::Random,
     }
 }
 
