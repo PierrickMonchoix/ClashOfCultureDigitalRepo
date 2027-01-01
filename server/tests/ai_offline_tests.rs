@@ -123,6 +123,7 @@ fn parse_search(s: &str) -> Search {
         common_seeds: v[4] > 0.0,
         judge: server::ai_offline::Judge::Strength,
         policy: false,
+        wide: false,
     }
 }
 

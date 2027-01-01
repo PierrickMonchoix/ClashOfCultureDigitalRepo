@@ -62,6 +62,10 @@ fn parse(spec: &str) -> (Level, f64, Option<usize>) {
             Some(k.parse().expect("neuralpK")),
         );
     }
+    if level == "neuralw" {
+        // The neural AI with more payments and recruitments (third value: 2000).
+        return (Level::Neural, ms.parse().expect("think_ms"), Some(2000));
+    }
     if let Some(w) = level.strip_prefix("plannerow") {
         // Same, and the opponent's answer is played before judging (fourth value: 1).
         return (
@@ -146,6 +150,7 @@ fn arena() {
                             ai.value_net = net;
                             ai.policy_net = policy_net;
                             match (keep, level) {
+                                (Some(2000), Level::Neural) => ai.search.wide = true,
                                 (Some(w), Level::Planner) => {
                                     ai.search.rounds = w % 1000;
                                     if w >= 1000 {

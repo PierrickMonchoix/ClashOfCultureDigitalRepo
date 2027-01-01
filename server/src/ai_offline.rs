@@ -24,14 +24,22 @@
 //!   judges the position at the end of each turn.
 
 use crate::action::{Action, ActionType};
+use crate::advance::AdvanceAction;
 use crate::ai_actions::AiActions;
 use crate::ai_features::encode;
 use crate::ai_missions::ActiveMissions;
 use crate::ai_net::{PolicyNet, ValueNet};
 use crate::city::MoodState;
+use crate::construct::available_buildings;
 use crate::game::{Game, GameContext, GameState};
 use crate::movement::MovementAction;
+use crate::payment::PaymentOptions;
+use crate::player::CostTrigger;
 use crate::playing_actions::{PlayingAction, PlayingActionType};
+use crate::position::Position;
+use crate::recruit::{Recruit, recruit_cost};
+use crate::resource_pile::ResourcePile;
+use crate::unit::{UnitType, Units};
 use crate::utils::{self, Rng};
 
 /// Upper bound of candidate moves checked per decision, to keep each move fast.
@@ -102,6 +110,9 @@ pub struct Search {
     pub judge: Judge,
     /// The move network chooses which moves are simulated (before `max_moves` applies).
     pub policy: bool,
+    /// More payments and smaller recruitments than the original move list
+    /// ([`wider_moves`]).
+    pub wide: bool,
 }
 
 impl Search {
@@ -113,6 +124,7 @@ impl Search {
         common_seeds: false,
         judge: Judge::Strength,
         policy: false,
+        wide: false,
     };
     /// Simulations stopped after 100 moves (about 4 rounds of a 2-player game) are cheaper
     /// and less noisy than complete games. With 2.5 times the expert's time (accelerated
@@ -126,6 +138,7 @@ impl Search {
         common_seeds: false,
         judge: Judge::Strength,
         policy: false,
+        wide: false,
     };
     /// Simulations of 20 moves judged by the network: a position judged by the network is
     /// worth many random games, so a quarter of the master's time is enough.
@@ -137,6 +150,7 @@ impl Search {
         common_seeds: false,
         judge: Judge::Network,
         policy: false,
+        wide: false,
     };
     /// The planner only uses the thinking time and the network (`max_moves`: at most this
     /// many first moves are planned, the network's favourites; `rounds`: widest beam;
@@ -149,6 +163,7 @@ impl Search {
         common_seeds: false,
         judge: Judge::Network,
         policy: false,
+        wide: false,
     };
 }
 
@@ -266,6 +281,10 @@ impl OfflineAi {
             let all = crate::ai::get_actions(&mut self.actions, game, missions);
             if !all.is_empty() {
                 candidates = all.into_iter().map(|(_, a)| a).collect();
+                if self.search.wide {
+                    let extra = wider_moves(game, player, &candidates);
+                    candidates.extend(extra);
+                }
                 candidates.extend(forced_actions(game));
             }
         }
@@ -924,6 +943,132 @@ fn move_delta(before: &[u8], after: &[u8]) -> Vec<(u16, i16)> {
         .enumerate()
         .filter(|(_, (b, a))| b != a)
         .map(|(i, (b, a))| (i as u16, i16::from(*a) - i16::from(*b)))
+        .collect()
+}
+
+/// Moves the original move list leaves out: other ways to pay for its advances and
+/// buildings (less of each resource, or more gold), and smaller recruitments (one or two
+/// units of a type, or two different units) in the cities where it recruits. The engine
+/// checks them when they are played.
+fn wider_moves(game: &Game, player: usize, actions: &[Action]) -> Vec<Action> {
+    let p = game.player(player);
+    let mut extra = Vec::new();
+    let mut cities: Vec<Position> = Vec::new();
+    for action in actions {
+        match action {
+            Action::Playing(PlayingAction::Advance(a)) => {
+                let cost = p
+                    .advance_cost(a.advance, game, CostTrigger::NoModifiers)
+                    .cost;
+                for payment in other_payments(&cost, &p.resources, &a.payment) {
+                    extra.push(Action::Playing(PlayingAction::Advance(AdvanceAction::new(
+                        a.advance, payment,
+                    ))));
+                }
+            }
+            Action::Playing(PlayingAction::Construct(c)) => {
+                let cost = available_buildings(game, player, c.city_position, &[])
+                    .into_iter()
+                    .find(|(b, _)| *b == c.city_piece);
+                if let Some((_, cost)) = cost {
+                    for payment in other_payments(&cost.cost, &p.resources, &c.payment) {
+                        let mut c = c.clone();
+                        c.payment = payment;
+                        extra.push(Action::Playing(PlayingAction::Construct(c)));
+                    }
+                }
+            }
+            Action::Playing(PlayingAction::Recruit(r)) if !cities.contains(&r.city_position) => {
+                cities.push(r.city_position);
+            }
+            _ => {}
+        }
+    }
+    let types = [
+        UnitType::Settler,
+        UnitType::Infantry,
+        UnitType::Ship,
+        UnitType::Cavalry,
+        UnitType::Elephant,
+    ];
+    for city in cities {
+        for (i, first) in types.iter().enumerate() {
+            for second in std::iter::once(None).chain(types[i..].iter().map(Some)) {
+                let mut units = Units::empty();
+                units += first;
+                if let Some(second) = second {
+                    units += second;
+                }
+                let Ok(cost) = recruit_cost(game, p, &units, city, &[], CostTrigger::NoModifiers)
+                else {
+                    continue;
+                };
+                if let Some(payment) = cost.cost.first_valid_payment(&p.resources) {
+                    extra.push(Action::Playing(PlayingAction::Recruit(Recruit::new(
+                        &units, city, payment,
+                    ))));
+                }
+            }
+        }
+    }
+    extra
+}
+
+/// Other valid payments of the same amount in food, wood, ore, ideas and gold: for each
+/// of the first four, the one using the least of it (then the least gold), and the one
+/// using the most gold.
+fn other_payments(
+    options: &PaymentOptions,
+    available: &ResourcePile,
+    chosen: &ResourcePile,
+) -> Vec<ResourcePile> {
+    let n = chosen.amount();
+    if n == 0
+        || n > 12
+        || chosen.amount() != chosen.food + chosen.wood + chosen.ore + chosen.ideas + chosen.gold
+    {
+        return Vec::new();
+    }
+    let mut valid: Vec<[u8; 5]> = Vec::new();
+    for food in 0..=available.food.min(n) {
+        for wood in 0..=available.wood.min(n - food) {
+            for ore in 0..=available.ore.min(n - food - wood) {
+                for ideas in 0..=available.ideas.min(n - food - wood - ore) {
+                    let gold = n - food - wood - ore - ideas;
+                    if gold > available.gold {
+                        continue;
+                    }
+                    let pile = ResourcePile::new(food, wood, ore, ideas, gold, 0, 0);
+                    if options.is_valid_payment(&pile) {
+                        valid.push([food, wood, ore, ideas, gold]);
+                    }
+                }
+            }
+        }
+    }
+    let mut picked: Vec<[u8; 5]> = Vec::new();
+    let mut pick = |best: Option<&[u8; 5]>| {
+        if let Some(best) = best
+            && !picked.contains(best)
+        {
+            picked.push(*best);
+        }
+    };
+    for r in 0..4 {
+        pick(valid.iter().min_by_key(|v| (v[r], v[4])));
+    }
+    pick(valid.iter().max_by_key(|v| v[4]));
+    let chosen = [
+        chosen.food,
+        chosen.wood,
+        chosen.ore,
+        chosen.ideas,
+        chosen.gold,
+    ];
+    picked
+        .into_iter()
+        .filter(|v| *v != chosen)
+        .map(|v| ResourcePile::new(v[0], v[1], v[2], v[3], v[4], 0, 0))
         .collect()
 }
 
