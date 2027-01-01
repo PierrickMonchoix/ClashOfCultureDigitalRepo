@@ -19,16 +19,27 @@
 //! - [`Level::Neural`] is the same search again, with short simulations whose final
 //!   position is judged by a neural network trained on AI games ([`crate::ai_net`]): the
 //!   probability of winning the game, instead of the points of the moment.
+//! - [`Level::Planner`] plays no random games: for each legal move, it builds the best
+//!   complete turns it can find (beam search, widened while time remains), and the network
+//!   judges the position at the end of each turn.
 
 use crate::action::{Action, ActionType};
+use crate::advance::AdvanceAction;
 use crate::ai_actions::AiActions;
 use crate::ai_features::encode;
 use crate::ai_missions::ActiveMissions;
 use crate::ai_net::{PolicyNet, ValueNet};
 use crate::city::MoodState;
+use crate::construct::available_buildings;
 use crate::game::{Game, GameContext, GameState};
 use crate::movement::MovementAction;
+use crate::payment::PaymentOptions;
+use crate::player::CostTrigger;
 use crate::playing_actions::{PlayingAction, PlayingActionType};
+use crate::position::Position;
+use crate::recruit::{Recruit, recruit_cost};
+use crate::resource_pile::ResourcePile;
+use crate::unit::{UnitType, Units};
 use crate::utils::{self, Rng};
 
 /// Upper bound of candidate moves checked per decision, to keep each move fast.
@@ -43,6 +54,7 @@ pub enum Level {
     Expert,
     Master,
     Neural,
+    Planner,
 }
 
 /// Expert AI: thinking time per decision, in milliseconds (wall clock: a slower device plays
@@ -62,6 +74,13 @@ const MASTER_HORIZON: usize = 100;
 pub const NEURAL_THINK_MS: f64 = 5000.0;
 /// Neural AI: moves played in each simulation before the network judges the position.
 const NEURAL_HORIZON: usize = 20;
+
+/// Planner AI: thinking time per decision, in milliseconds.
+pub const PLANNER_THINK_MS: f64 = 2000.0;
+/// Planner AI: at most this many moves are planned in one turn.
+const PLANNER_TURN_DEPTH: usize = 16;
+/// Planner AI: widest beam (turns kept per first move and step).
+const PLANNER_MAX_WIDTH: usize = 16;
 
 /// How the Monte Carlo AIs judge the position where a simulation stops.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,6 +110,9 @@ pub struct Search {
     pub judge: Judge,
     /// The move network chooses which moves are simulated (before `max_moves` applies).
     pub policy: bool,
+    /// More payments and smaller recruitments than the original move list
+    /// ([`wider_moves`]).
+    pub wide: bool,
 }
 
 impl Search {
@@ -102,6 +124,7 @@ impl Search {
         common_seeds: false,
         judge: Judge::Strength,
         policy: false,
+        wide: false,
     };
     /// Simulations stopped after 100 moves (about 4 rounds of a 2-player game) are cheaper
     /// and less noisy than complete games. With 2.5 times the expert's time (accelerated
@@ -115,6 +138,7 @@ impl Search {
         common_seeds: false,
         judge: Judge::Strength,
         policy: false,
+        wide: false,
     };
     /// Simulations of 20 moves judged by the network: a position judged by the network is
     /// worth many random games, so a quarter of the master's time is enough.
@@ -126,6 +150,20 @@ impl Search {
         common_seeds: false,
         judge: Judge::Network,
         policy: false,
+        wide: false,
+    };
+    /// The planner only uses the thinking time and the network (`max_moves`: at most this
+    /// many first moves are planned, the network's favourites; `rounds`: widest beam;
+    /// `horizon`: `Some` to also play the next player's turn before judging).
+    pub const PLANNER: Search = Search {
+        think_ms: PLANNER_THINK_MS,
+        max_moves: EXPERT_MAX_MOVES,
+        rounds: PLANNER_MAX_WIDTH,
+        horizon: None,
+        common_seeds: false,
+        judge: Judge::Network,
+        policy: false,
+        wide: false,
     };
 }
 
@@ -170,6 +208,7 @@ impl OfflineAi {
             search: match level {
                 Level::Master => Search::MASTER,
                 Level::Neural => Search::NEURAL,
+                Level::Planner => Search::PLANNER,
                 _ => Search::EXPERT,
             },
             rng,
@@ -212,6 +251,7 @@ impl OfflineAi {
                 }
                 best.map(|(_, action)| action)
             }
+            Level::Planner => self.plan(game, candidates),
             Level::Expert | Level::Master | Level::Neural => {
                 let action = self.monte_carlo(game, candidates);
                 if let (Some(trace), Some((before, moves)), Some(chosen)) =
@@ -241,6 +281,10 @@ impl OfflineAi {
             let all = crate::ai::get_actions(&mut self.actions, game, missions);
             if !all.is_empty() {
                 candidates = all.into_iter().map(|(_, a)| a).collect();
+                if self.search.wide {
+                    let extra = wider_moves(game, player, &candidates);
+                    candidates.extend(extra);
+                }
                 candidates.extend(forced_actions(game));
             }
         }
@@ -356,6 +400,163 @@ impl OfflineAi {
             .map(|(i, _)| moves.swap_remove(i).0)
     }
 
+    /// Planner AI: for each legal move, the rest of the turn is planned by a beam search (at
+    /// each step, the `width` best turns so far by the network are continued), and the
+    /// network judges where each turn ends. The beam is widened (1, 2, 4...) while time
+    /// remains; the move with the best end of turn is played. No random games: the same
+    /// position always gets the same answer, and a first pass costs well under a second.
+    fn plan(&mut self, game: &Game, candidates: Vec<Action>) -> Option<Action> {
+        let player = self.player_index;
+        let Some(net) = self.value_net.or_else(|| ValueNet::get(game)) else {
+            return self.monte_carlo(game, candidates);
+        };
+        let start = now_ms();
+        if game.state == GameState::ChooseCivilization {
+            return candidates.into_iter().next();
+        }
+        let mut missions = self
+            .missions
+            .clone()
+            .unwrap_or_else(|| ActiveMissions::new(game, player, &mut self.rng, None));
+        let mut firsts: Vec<(f64, Action, Game)> = Vec::new();
+        for action in self.plan_moves(game, &mut missions, candidates, player) {
+            if let Some(after) = play(game, &action, player) {
+                let p = net.win_probability(&after, player) + self.movement_bonus(&action) / 100.0;
+                firsts.push((p, action, after));
+            }
+        }
+        firsts.sort_by(|a, b| b.0.total_cmp(&a.0));
+        firsts.truncate(self.search.max_moves);
+        if firsts.len() <= 1 {
+            return firsts.pop().map(|(_, a, _)| a);
+        }
+        let mut best = vec![f64::MIN; firsts.len()];
+        let mut width = 1;
+        'widen: while width <= self.search.rounds.max(1) {
+            for (j, (_, _, after)) in firsts.iter().enumerate() {
+                // Out of time: the moves not planned yet (the network's least favourites
+                // after the first two) are left out.
+                if (width > 1 || j >= 2) && now_ms() - start > self.search.think_ms {
+                    break 'widen;
+                }
+                let (mut end, end_game) = self.plan_turn(net, after, &missions, width, player);
+                if self.search.horizon.is_some() {
+                    end = self.answer(net, &end_game);
+                }
+                best[j] = best[j].max(end);
+            }
+            width *= 2;
+        }
+        best.iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .map(|(i, _)| firsts.swap_remove(i).1)
+    }
+
+    /// The AI's probability of winning (by the network) after the next player's greedy
+    /// turn: each of their moves is the one the network likes best for them.
+    fn answer(&mut self, net: &ValueNet, game: &Game) -> f64 {
+        let player = self.player_index;
+        let next = game.active_player();
+        if matches!(game.state, GameState::Finished) || next == player {
+            return net.win_probability(game, player);
+        }
+        let missions = ActiveMissions::new(game, next, &mut self.rng, None);
+        let (_, end) = self.plan_turn(net, game, &missions, 1, next);
+        net.win_probability(&end, player)
+    }
+
+    /// The best end of turn found from `game` (the network's probability that the AI wins),
+    /// keeping the `width` most promising turns at each step.
+    fn plan_turn(
+        &mut self,
+        net: &ValueNet,
+        game: &Game,
+        missions: &ActiveMissions,
+        width: usize,
+        player: usize,
+    ) -> (f64, Game) {
+        let round = (game.age, game.round);
+        let turn_over = |g: &Game| {
+            matches!(g.state, GameState::Finished)
+                || g.active_player() != player
+                || (g.age, g.round) != round
+        };
+        let mut best: (f64, Option<Game>) = (f64::MIN, None);
+        let mut beam: Vec<(f64, Game, ActiveMissions)> = vec![(
+            net.win_probability(game, player),
+            game.clone(),
+            missions.clone(),
+        )];
+        for depth in 0..=PLANNER_TURN_DEPTH {
+            let mut next: Vec<(f64, Game, ActiveMissions)> = Vec::new();
+            for (score, game, mut missions) in beam {
+                if turn_over(&game) || depth == PLANNER_TURN_DEPTH {
+                    if score > best.0 {
+                        best = (score, Some(game));
+                    }
+                    continue;
+                }
+                let moves = self.plan_moves(&game, &mut missions, Vec::new(), player);
+                let before = next.len();
+                for action in moves {
+                    if let Some(after) = play(&game, &action, player) {
+                        let p = net.win_probability(&after, player);
+                        let bonus = if missions.missions.iter().any(|m| {
+                            matches!(&action, Action::Movement(a) if m.next_action.as_ref() == Some(a))
+                        }) {
+                            0.008
+                        } else {
+                            0.0
+                        };
+                        next.push((p + bonus, after, missions.clone()));
+                    }
+                }
+                if next.len() == before && score > best.0 {
+                    best = (score, Some(game));
+                }
+            }
+            if next.is_empty() {
+                break;
+            }
+            next.sort_by(|a, b| b.0.total_cmp(&a.0));
+            next.truncate(width);
+            beam = next;
+        }
+        (best.0, best.1.unwrap_or_else(|| game.clone()))
+    }
+
+    /// Moves considered by the planner: the original AI's move list (with unit missions),
+    /// or `fallback` if it has none, plus ending the turn; without duplicates.
+    fn plan_moves(
+        &mut self,
+        game: &Game,
+        missions: &mut ActiveMissions,
+        fallback: Vec<Action>,
+        player: usize,
+    ) -> Vec<Action> {
+        if crate::ai::can_move(game, player) {
+            missions.update(game, &mut self.rng, None);
+        }
+        let all = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            crate::ai::get_actions(&mut self.actions, game, missions)
+        }))
+        .unwrap_or_default();
+        let mut moves: Vec<Action> = if all.is_empty() {
+            fallback
+        } else {
+            all.into_iter().map(|(_, a)| a).collect()
+        };
+        moves.extend(forced_actions(game));
+        let mut unique: Vec<Action> = Vec::new();
+        for action in moves {
+            if !unique.contains(&action) {
+                unique.push(action);
+            }
+        }
+        unique
+    }
+
     /// Legal moves with the position they lead to, best first.
     fn scored_moves(&mut self, game: &Game, candidates: Vec<Action>) -> Vec<(f64, Action, Game)> {
         let player = self.player_index;
@@ -464,9 +665,12 @@ impl OfflineAi {
         let mut ordered = Vec::new();
         let max = self.max_candidates.unwrap_or(match self.level {
             Level::Easy => MAX_CANDIDATES_EASY,
-            Level::Medium | Level::Hard | Level::Expert | Level::Master | Level::Neural => {
-                MAX_CANDIDATES_MEDIUM
-            }
+            Level::Medium
+            | Level::Hard
+            | Level::Expert
+            | Level::Master
+            | Level::Neural
+            | Level::Planner => MAX_CANDIDATES_MEDIUM,
         });
         while !groups.is_empty() && ordered.len() < max {
             let weights = vec![1.0; groups.len()];
@@ -742,6 +946,132 @@ fn move_delta(before: &[u8], after: &[u8]) -> Vec<(u16, i16)> {
         .collect()
 }
 
+/// Moves the original move list leaves out: other ways to pay for its advances and
+/// buildings (less of each resource, or more gold), and smaller recruitments (one or two
+/// units of a type, or two different units) in the cities where it recruits. The engine
+/// checks them when they are played.
+fn wider_moves(game: &Game, player: usize, actions: &[Action]) -> Vec<Action> {
+    let p = game.player(player);
+    let mut extra = Vec::new();
+    let mut cities: Vec<Position> = Vec::new();
+    for action in actions {
+        match action {
+            Action::Playing(PlayingAction::Advance(a)) => {
+                let cost = p
+                    .advance_cost(a.advance, game, CostTrigger::NoModifiers)
+                    .cost;
+                for payment in other_payments(&cost, &p.resources, &a.payment) {
+                    extra.push(Action::Playing(PlayingAction::Advance(AdvanceAction::new(
+                        a.advance, payment,
+                    ))));
+                }
+            }
+            Action::Playing(PlayingAction::Construct(c)) => {
+                let cost = available_buildings(game, player, c.city_position, &[])
+                    .into_iter()
+                    .find(|(b, _)| *b == c.city_piece);
+                if let Some((_, cost)) = cost {
+                    for payment in other_payments(&cost.cost, &p.resources, &c.payment) {
+                        let mut c = c.clone();
+                        c.payment = payment;
+                        extra.push(Action::Playing(PlayingAction::Construct(c)));
+                    }
+                }
+            }
+            Action::Playing(PlayingAction::Recruit(r)) if !cities.contains(&r.city_position) => {
+                cities.push(r.city_position);
+            }
+            _ => {}
+        }
+    }
+    let types = [
+        UnitType::Settler,
+        UnitType::Infantry,
+        UnitType::Ship,
+        UnitType::Cavalry,
+        UnitType::Elephant,
+    ];
+    for city in cities {
+        for (i, first) in types.iter().enumerate() {
+            for second in std::iter::once(None).chain(types[i..].iter().map(Some)) {
+                let mut units = Units::empty();
+                units += first;
+                if let Some(second) = second {
+                    units += second;
+                }
+                let Ok(cost) = recruit_cost(game, p, &units, city, &[], CostTrigger::NoModifiers)
+                else {
+                    continue;
+                };
+                if let Some(payment) = cost.cost.first_valid_payment(&p.resources) {
+                    extra.push(Action::Playing(PlayingAction::Recruit(Recruit::new(
+                        &units, city, payment,
+                    ))));
+                }
+            }
+        }
+    }
+    extra
+}
+
+/// Other valid payments of the same amount in food, wood, ore, ideas and gold: for each
+/// of the first four, the one using the least of it (then the least gold), and the one
+/// using the most gold.
+fn other_payments(
+    options: &PaymentOptions,
+    available: &ResourcePile,
+    chosen: &ResourcePile,
+) -> Vec<ResourcePile> {
+    let n = chosen.amount();
+    if n == 0
+        || n > 12
+        || chosen.amount() != chosen.food + chosen.wood + chosen.ore + chosen.ideas + chosen.gold
+    {
+        return Vec::new();
+    }
+    let mut valid: Vec<[u8; 5]> = Vec::new();
+    for food in 0..=available.food.min(n) {
+        for wood in 0..=available.wood.min(n - food) {
+            for ore in 0..=available.ore.min(n - food - wood) {
+                for ideas in 0..=available.ideas.min(n - food - wood - ore) {
+                    let gold = n - food - wood - ore - ideas;
+                    if gold > available.gold {
+                        continue;
+                    }
+                    let pile = ResourcePile::new(food, wood, ore, ideas, gold, 0, 0);
+                    if options.is_valid_payment(&pile) {
+                        valid.push([food, wood, ore, ideas, gold]);
+                    }
+                }
+            }
+        }
+    }
+    let mut picked: Vec<[u8; 5]> = Vec::new();
+    let mut pick = |best: Option<&[u8; 5]>| {
+        if let Some(best) = best
+            && !picked.contains(best)
+        {
+            picked.push(*best);
+        }
+    };
+    for r in 0..4 {
+        pick(valid.iter().min_by_key(|v| (v[r], v[4])));
+    }
+    pick(valid.iter().max_by_key(|v| v[4]));
+    let chosen = [
+        chosen.food,
+        chosen.wood,
+        chosen.ore,
+        chosen.ideas,
+        chosen.gold,
+    ];
+    picked
+        .into_iter()
+        .filter(|v| *v != chosen)
+        .map(|v| ResourcePile::new(v[0], v[1], v[2], v[3], v[4], 0, 0))
+        .collect()
+}
+
 /// Plays `action` on a copy of the game; `None` if the engine refuses it.
 fn play(game: &Game, action: &Action, player: usize) -> Option<Game> {
     let game = game.clone();
@@ -779,6 +1109,7 @@ mod wasm {
                 "expert" => Level::Expert,
                 "master" => Level::Master,
                 "neural" => Level::Neural,
+                "planner" => Level::Planner,
                 // Not player-facing: only the app's own code chooses the level.
                 _ => panic!("Unknown AI level: {level}"),
             };

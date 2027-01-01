@@ -405,3 +405,29 @@ Le 20/12/2026 (calculs dans GitHub Actions) :
   bon, et avec 12 à 13 coups légaux en moyenne la recherche les essaie déjà presque
   tous. La force reste limitée par la qualité des simulations, pas par le choix des
   coups à simuler.
+
+Correction (01/01/2027) : dans ces deux arènes, l'IA A utilisait par défaut le réseau
+d'évaluation de la branche `ai-model` (entrée `a_model_ref`), pas celui livré. Elles
+sont rejouées ci-dessous avec le réseau livré des deux côtés : toujours aucun gain.
+
+### Pistes 1 et 2 : planificateur sans hasard, coups élargis (faites, sans gain)
+
+Le 01/01/2027, arènes de 160 parties contre `neural:500` (le Très difficile livré,
+temps de l'app divisés par 10), même réseau d'évaluation des deux côtés :
+
+| IA testée | Victoires | Nuls | Défaites | Écart moyen |
+|---|---|---|---|---|
+| `planner:200` : fins de tour par recherche en faisceau (largeur jusqu'à 16), jugées par le réseau | 58 | 8 | 94 | −0,3 |
+| `plannerw1:2000` : une seule suite (la meilleure coup par coup) | 47 | 6 | 107 | −0,7 |
+| `plannerw64:500` : faisceau jusqu'à 64, même temps que `neural` | 55 | 5 | 100 | −0,7 |
+| `plannerow16:500` : joue aussi le tour suivant de l'adversaire avant de juger | 59 | 7 | 94 | +0,2 |
+| `neuralp6:500` (étape 3, rejouée) : le réseau des coups garde 6 coups à simuler | 75 | 10 | 75 | −0,3 |
+| `neuralw:500` : `neural` avec d'autres paiements (moins de chaque ressource, plus d'or) et des recrutements de 1 ou 2 unités | 78 | 7 | 74 | −0,5 |
+
+- Le planificateur (`Level::Planner`) est rapide (moins d'une seconde par coup) mais
+  nettement plus faible : sans simulations, les erreurs du réseau ne se moyennent pas,
+  et la recherche choisit les positions qu'il surestime.
+- Les coups élargis (`Search::wide`) n'apportent rien de mesurable : les paiements et
+  recrutements de l'IA d'origine ne sont pas ce qui limite sa force.
+- Rien ne change dans le jeu. L'arène accepte maintenant l'entrée `games` (4 parties
+  par job) : 160 parties prennent environ 10 à 30 minutes dans GitHub Actions.

@@ -62,12 +62,33 @@ fn parse(spec: &str) -> (Level, f64, Option<usize>) {
             Some(k.parse().expect("neuralpK")),
         );
     }
+    if level == "neuralw" {
+        // The neural AI with more payments and recruitments (third value: 2000).
+        return (Level::Neural, ms.parse().expect("think_ms"), Some(2000));
+    }
+    if let Some(w) = level.strip_prefix("plannerow") {
+        // Same, and the opponent's answer is played before judging (fourth value: 1).
+        return (
+            Level::Planner,
+            ms.parse().expect("think_ms"),
+            Some(w.parse::<usize>().expect("plannerowN") + 1000),
+        );
+    }
+    if let Some(w) = level.strip_prefix("plannerw") {
+        // The planner with a beam at most `w` wide (third value: rounds).
+        return (
+            Level::Planner,
+            ms.parse().expect("think_ms"),
+            Some(w.parse().expect("plannerwN")),
+        );
+    }
     let level = match level {
         "medium" => Level::Medium,
         "hard" => Level::Hard,
         "expert" => Level::Expert,
         "master" => Level::Master,
         "neural" => Level::Neural,
+        "planner" => Level::Planner,
         _ => panic!("unknown level {level}"),
     };
     (level, ms.parse().expect("think_ms"), None)
@@ -128,9 +149,19 @@ fn arena() {
                             ai.search.think_ms = ms;
                             ai.value_net = net;
                             ai.policy_net = policy_net;
-                            if let Some(k) = keep {
-                                ai.search.policy = true;
-                                ai.search.max_moves = k;
+                            match (keep, level) {
+                                (Some(2000), Level::Neural) => ai.search.wide = true,
+                                (Some(w), Level::Planner) => {
+                                    ai.search.rounds = w % 1000;
+                                    if w >= 1000 {
+                                        ai.search.horizon = Some(1);
+                                    }
+                                }
+                                (Some(k), _) => {
+                                    ai.search.policy = true;
+                                    ai.search.max_moves = k;
+                                }
+                                (None, _) => {}
                             }
                             ai
                         })
