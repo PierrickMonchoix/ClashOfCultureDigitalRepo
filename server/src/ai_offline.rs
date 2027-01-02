@@ -18,7 +18,9 @@
 //!   hundred moves and score the position (points and what produces them) instead.
 //! - [`Level::Neural`] is the same search again, with short simulations whose final
 //!   position is judged by a neural network trained on AI games ([`crate::ai_net`]): the
-//!   probability of winning the game, instead of the points of the moment.
+//!   probability of winning the game, instead of the points of the moment. Its simulated
+//!   moves follow simple rules ([`Rollout::Rules`]), and the network also sees the AI's
+//!   own hand ([`crate::ai_features::encode_with_hand`]).
 //! - [`Level::Planner`] plays no random games: for each legal move, it builds the best
 //!   complete turns it can find (beam search, widened while time remains), and the network
 //!   judges the position at the end of each turn.
@@ -113,6 +115,20 @@ pub struct Search {
     /// More payments and smaller recruitments than the original move list
     /// ([`wider_moves`]).
     pub wide: bool,
+    /// How moves are chosen in the simulated games.
+    pub rollout: Rollout,
+}
+
+/// Move choice in the simulated games of the Monte Carlo AIs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rollout {
+    /// The original AI's: a kind of move, then a move of that kind, uniformly at random.
+    Random,
+    /// Kinds of move weighted by simple rules (cities, wonders, advances and buildings
+    /// first), then a move at random.
+    Rules,
+    /// Same kinds, then the best of a few moves of that kind by [`strength`].
+    Greedy,
 }
 
 impl Search {
@@ -125,6 +141,7 @@ impl Search {
         judge: Judge::Strength,
         policy: false,
         wide: false,
+        rollout: Rollout::Random,
     };
     /// Simulations stopped after 100 moves (about 4 rounds of a 2-player game) are cheaper
     /// and less noisy than complete games. With 2.5 times the expert's time (accelerated
@@ -139,9 +156,13 @@ impl Search {
         judge: Judge::Strength,
         policy: false,
         wide: false,
+        rollout: Rollout::Random,
     };
     /// Simulations of 20 moves judged by the network: a position judged by the network is
     /// worth many random games, so a quarter of the master's time is enough.
+    /// Simulated moves follow simple rules ([`Rollout::Rules`]): 93 wins, 13 draws, 54 losses
+    /// in 160 games against random ones; with the network that sees the AI's own hand as
+    /// well, 98 wins, 7 draws, 55 losses.
     pub const NEURAL: Search = Search {
         think_ms: NEURAL_THINK_MS,
         max_moves: EXPERT_MAX_MOVES,
@@ -151,6 +172,7 @@ impl Search {
         judge: Judge::Network,
         policy: false,
         wide: false,
+        rollout: Rollout::Rules,
     };
     /// The planner only uses the thinking time and the network (`max_moves`: at most this
     /// many first moves are planned, the network's favourites; `rounds`: widest beam;
@@ -164,6 +186,7 @@ impl Search {
         judge: Judge::Network,
         policy: false,
         wide: false,
+        rollout: Rollout::Random,
     };
 }
 
@@ -378,6 +401,7 @@ impl OfflineAi {
                         players_missions.clone(),
                         search.horizon,
                         net,
+                        search.rollout,
                     );
                     runs += 1;
                 }
@@ -799,6 +823,7 @@ fn rollout_score(
     mut missions: Vec<ActiveMissions>,
     horizon: Option<usize>,
     net: Option<&ValueNet>,
+    rollout: Rollout,
 ) -> f64 {
     let mut game = Game::from_data(after.cloned_data(), after.cache.clone(), GameContext::AI);
     let mut ai = AiActions::new();
@@ -810,8 +835,12 @@ fn rollout_score(
         if crate::ai::can_move(&game, current) {
             missions[current].update(&game, &mut rng, None);
         }
-        let action =
-            crate::ai::choose_monte_carlo_action(&mut ai, &game, &mut rng, &missions[current]);
+        let action = match rollout {
+            Rollout::Random => {
+                crate::ai::choose_monte_carlo_action(&mut ai, &game, &mut rng, &missions[current])
+            }
+            _ => rollout_action(&mut ai, &game, &mut rng, &missions[current], rollout),
+        };
         game = crate::action::execute_action(game, action, current);
     }
     if horizon.is_none() {
@@ -852,6 +881,62 @@ fn rollout_score(
         .fold(f64::MIN, f64::max);
     strength(&game, player) - best_opponent
 }
+
+/// A move of a simulated game, by simple rules ([`Rollout::Rules`], [`Rollout::Greedy`]).
+fn rollout_action(
+    ai: &mut AiActions,
+    game: &Game,
+    rng: &mut Rng,
+    missions: &ActiveMissions,
+    rollout: Rollout,
+) -> Action {
+    let all = crate::ai::get_actions(ai, game, missions);
+    if all.is_empty() {
+        return crate::ai::forced_action(game);
+    }
+    let mut groups: Vec<(ActionType, Vec<Action>)> = Vec::new();
+    for (t, a) in all {
+        match groups.iter_mut().find(|(g, _)| *g == t) {
+            Some((_, v)) => v.push(a),
+            None => groups.push((t, vec![a])),
+        }
+    }
+    let weights: Vec<f64> = groups
+        .iter()
+        .map(|(t, _)| match t {
+            ActionType::Playing(p) => match p {
+                PlayingActionType::FoundCity | PlayingActionType::WonderCard(_) => 4.0,
+                PlayingActionType::Advance | PlayingActionType::Construct => 3.0,
+                PlayingActionType::Collect
+                | PlayingActionType::Recruit
+                | PlayingActionType::ActionCard(_) => 2.0,
+                _ => 1.0,
+            },
+            ActionType::Movement => 2.0,
+            _ => 1.0,
+        })
+        .collect();
+    let g = utils::weighted_random_selection(&weights, rng);
+    let mut actions = groups.swap_remove(g).1;
+    if rollout == Rollout::Greedy && actions.len() > 1 {
+        let player = game.active_player();
+        let mut best: Option<(f64, Action)> = None;
+        for _ in 0..GREEDY_ROLLOUT_SAMPLES.min(actions.len()) {
+            let action = actions.swap_remove(rng.range(0, actions.len()));
+            let score =
+                play(game, &action, player).map_or(f64::MIN, |after| strength(&after, player));
+            if best.as_ref().is_none_or(|(s, _)| score > *s) {
+                best = Some((score, action));
+            }
+        }
+        return best.expect("at least one").1;
+    }
+    let i = rng.range(0, actions.len());
+    actions.swap_remove(i)
+}
+
+/// [`Rollout::Greedy`]: moves compared in each step of a simulated game.
+const GREEDY_ROLLOUT_SAMPLES: usize = 3;
 
 /// How strong `player` is, in victory points: points scored, plus what produces them
 /// (the medium AI's weights, divided by the weight of a point).

@@ -62,6 +62,11 @@ fn parse(spec: &str) -> (Level, f64, Option<usize>) {
             Some(k.parse().expect("neuralpK")),
         );
     }
+    if level == "neuralrules" || level == "neuralgreedy" {
+        // The neural AI with simulations by simple rules (third value: 3000 or 3001).
+        let v = if level == "neuralrules" { 3000 } else { 3001 };
+        return (Level::Neural, ms.parse().expect("think_ms"), Some(v));
+    }
     if level == "neuralw" {
         // The neural AI with more payments and recruitments (third value: 2000).
         return (Level::Neural, ms.parse().expect("think_ms"), Some(2000));
@@ -151,6 +156,12 @@ fn arena() {
                             ai.policy_net = policy_net;
                             match (keep, level) {
                                 (Some(2000), Level::Neural) => ai.search.wide = true,
+                                (Some(3000), Level::Neural) => {
+                                    ai.search.rollout = server::ai_offline::Rollout::Rules;
+                                }
+                                (Some(3001), Level::Neural) => {
+                                    ai.search.rollout = server::ai_offline::Rollout::Greedy;
+                                }
                                 (Some(w), Level::Planner) => {
                                     ai.search.rounds = w % 1000;
                                     if w >= 1000 {

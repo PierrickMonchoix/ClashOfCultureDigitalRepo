@@ -10,7 +10,7 @@
 //! ([`ValueNet::get`] returns `None`) and the AI falls back to its formula. A test fails
 //! in that case, as a reminder to train the network again.
 
-use crate::ai_features::{encode, feature_names};
+use crate::ai_features::{encode, encode_with_hand, feature_names, feature_names_with_hand};
 use crate::game::Game;
 use sha2::{Digest, Sha256};
 use std::sync::OnceLock;
@@ -30,6 +30,8 @@ pub struct ValueNet {
     inv_scale: Vec<f32>,
     layers: Vec<Layer>,
     hash: [u8; 32],
+    /// Trained with the AI's own hand ([`encode_with_hand`]); set by [`ValueNet::fits`].
+    with_hand: std::sync::atomic::AtomicBool,
 }
 
 fn f16_to_f32(h: u16) -> f32 {
@@ -116,6 +118,7 @@ impl ValueNet {
             inv_scale,
             layers,
             hash,
+            with_hand: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -142,15 +145,30 @@ impl ValueNet {
     /// Whether the network was trained with this game's position encoding.
     #[must_use]
     pub fn fits(&self, game: &Game) -> bool {
-        let names = feature_names(game).join("\n") + "\n";
-        Sha256::digest(names.as_bytes()).as_slice() == self.hash
-            && names.lines().count() == self.inv_scale.len()
+        for (names, with_hand) in [
+            (feature_names(game), false),
+            (feature_names_with_hand(game), true),
+        ] {
+            let names = names.join("\n") + "\n";
+            if Sha256::digest(names.as_bytes()).as_slice() == self.hash
+                && names.lines().count() == self.inv_scale.len()
+            {
+                self.with_hand
+                    .store(with_hand, std::sync::atomic::Ordering::Relaxed);
+                return true;
+            }
+        }
+        false
     }
 
     /// Probability that `player` wins, from the position alone.
     #[must_use]
     pub fn win_probability(&self, game: &Game, player: usize) -> f64 {
-        let x = encode(game, player);
+        let x = if self.with_hand.load(std::sync::atomic::Ordering::Relaxed) {
+            encode_with_hand(game, player)
+        } else {
+            encode(game, player)
+        };
         let first = &self.layers[0];
         let mut h = first.biases.clone();
         for (i, &v) in x.iter().enumerate() {

@@ -106,6 +106,111 @@ pub fn encode(game: &Game, player: usize) -> Vec<u8> {
     e.values
 }
 
+/// [`encode`], followed by the contents of `player`'s own hand ([`write_hand`]): the
+/// encoding of networks trained with the hand.
+#[must_use]
+pub fn encode_with_hand(game: &Game, player: usize) -> Vec<u8> {
+    let mut e = Encoder {
+        values: Vec::with_capacity(3400),
+        names: None,
+    };
+    write(&mut e, game, player);
+    write_hand(&mut e, game, player);
+    e.values
+}
+
+/// The name of every value of [`encode_with_hand`].
+///
+/// # Panics
+///
+/// Panics if the game has no human player.
+#[must_use]
+pub fn feature_names_with_hand(game: &Game) -> Vec<String> {
+    let mut e = Encoder {
+        values: Vec::new(),
+        names: Some(Vec::new()),
+    };
+    let player = game
+        .players
+        .iter()
+        .position(Player::is_human)
+        .expect("a human player");
+    write(&mut e, game, player);
+    write_hand(&mut e, game, player);
+    e.names.expect("names")
+}
+
+/// `player`'s own hand (the opponent's stays hidden: only counted by [`encode`]).
+/// - Each objective of the rules content: 0 if not in hand, otherwise 1 + how far it is
+///   done, in tenths (11: it can be completed now).
+/// - Each action card (by name, several cards share one): how many are in hand.
+/// - Each wonder: whether its card is in hand.
+fn write_hand(e: &mut Encoder, game: &Game, player: usize) {
+    let p = &game.players[player];
+    let held: Vec<&crate::objective_card::ObjectiveCard> = p
+        .objective_cards
+        .iter()
+        .map(|id| game.cache.get_objective_card(*id))
+        .collect();
+    let mut seen: Vec<&str> = Vec::new();
+    for o in game.cache.get_objectives() {
+        if seen.contains(&o.name.as_str()) {
+            continue;
+        }
+        seen.push(&o.name);
+        let value = if held
+            .iter()
+            .any(|c| c.objectives.iter().any(|x| x.name == o.name))
+        {
+            1.0 + 10.0 * objective_done(game, p, o)
+        } else {
+            0.0
+        };
+        e.push(|| format!("my objective {}", o.name), value);
+    }
+    let mut names: Vec<&str> = Vec::new();
+    for card in game.cache.get_action_cards() {
+        if !names.contains(&card.civil_card.name.as_str()) {
+            names.push(&card.civil_card.name);
+        }
+    }
+    for name in names {
+        let n = p
+            .action_cards
+            .iter()
+            .filter(|id| game.cache.get_action_card(**id).civil_card.name == name)
+            .count();
+        e.push(|| format!("my action card {name}"), n as f64);
+    }
+    for w in EnumSet::<Wonder>::all() {
+        e.push(
+            || format!("my wonder card {w:?}"),
+            f64::from(u8::from(p.wonder_cards.contains(&w))),
+        );
+    }
+}
+
+/// How far `player` is from completing an objective, 0 to 1 (1: it can be completed).
+fn objective_done(game: &Game, p: &Player, o: &crate::objective_card::Objective) -> f64 {
+    let check = o.instant_check.as_ref().or(o.status_phase_check.as_ref());
+    if check.is_some_and(|c| c(game, p)) {
+        return 1.0;
+    }
+    let Some(progress) = &o.progress else {
+        return 0.0;
+    };
+    let parts = progress(game, p);
+    if parts.is_empty() {
+        return 0.0;
+    }
+    let sum: f64 = parts
+        .iter()
+        .map(|x| (x.current as f64 / x.target.max(1) as f64).min(1.0))
+        .sum();
+    // Not completable: at most 0.9.
+    (sum / parts.len() as f64).min(0.9)
+}
+
 /// The name of every value of [`encode`] for this game's rules content.
 ///
 /// # Panics
