@@ -13,7 +13,7 @@ on:
         default: "neural:500"
       a_model_ref:
         description: "Network of A: branch holding ai-value.bin (empty: compiled-in)"
-        default: "ai-model"
+        default: ""
       b:
         description: "AI B (level:think_ms)"
         default: "neural:500"

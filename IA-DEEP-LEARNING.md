@@ -431,3 +431,29 @@ temps de l'app divisés par 10), même réseau d'évaluation des deux côtés :
   recrutements de l'IA d'origine ne sont pas ce qui limite sa force.
 - Rien ne change dans le jeu. L'arène accepte maintenant l'entrée `games` (4 parties
   par job) : 160 parties prennent environ 10 à 30 minutes dans GitHub Actions.
+
+### Main de l'IA visible et simulations par règles (faites, intégrées)
+
+Le 02/01/2027, arènes de 160 parties contre le Très difficile d'alors (`neural:500` :
+simulations au hasard, réseau sans la main) :
+
+| IA testée | Victoires | Nuls | Défaites | Écart moyen |
+|---|---|---|---|---|
+| Simulations par règles simples (`Rollout::Rules`) | 93 | 13 | 54 | +0,3 |
+| Règles, puis le meilleur de 3 coups par `strength` (`Rollout::Greedy`) | 20 | 5 | 135 | −5,4 |
+| Réseau qui voit la main de l'IA | 92 | 9 | 58 | +1,9 |
+| Les deux (règles + main), 5 s | 98 | 7 | 55 | +1,9 |
+| Les deux, 2 s seulement | 47 | 5 | 108 | −1,4 |
+
+- **Main de l'IA** (`encode_with_hand`, 96 valeurs de plus, la main adverse reste
+  seulement comptée) : pour chaque objectif, 0 s'il n'est pas en main, sinon 1 + son
+  avancement en dixièmes (11 : réalisable) ; le nombre de chaque carte action ; les cartes
+  merveille. Réseau entraîné sur 18 702 parties (mêmes niveaux que l'étape 1, entrée
+  `hand=1` d'ai-dataset) : bon gagnant prédit 76,0 % (formule 70,5 %), contre 74,6 %
+  (formule 70,9 %) pour le réseau précédent. Gardé sur la branche `ai-model-hand`.
+- **Simulations par règles** : au lieu d'un type de coup tiré uniformément (l'IA
+  d'origine), les types sont pondérés : fonder une ville et merveilles 4, avancées et
+  bâtiments 3, récolte, recrutement, cartes action et déplacements 2, le reste 1. Même
+  coût qu'avant. Comparer 3 coups à chaque pas rend les simulations trop lentes.
+- Le niveau Neural (Très difficile de l'app) utilise maintenant les deux, à 5 s : avec
+  2 s, il est nettement plus faible, le temps de réflexion reste donc inchangé.
