@@ -405,3 +405,55 @@ Le 20/12/2026 (calculs dans GitHub Actions) :
   bon, et avec 12 à 13 coups légaux en moyenne la recherche les essaie déjà presque
   tous. La force reste limitée par la qualité des simulations, pas par le choix des
   coups à simuler.
+
+Correction (01/01/2027) : dans ces deux arènes, l'IA A utilisait par défaut le réseau
+d'évaluation de la branche `ai-model` (entrée `a_model_ref`), pas celui livré. Elles
+sont rejouées ci-dessous avec le réseau livré des deux côtés : toujours aucun gain.
+
+### Pistes 1 et 2 : planificateur sans hasard, coups élargis (faites, sans gain)
+
+Le 01/01/2027, arènes de 160 parties contre `neural:500` (le Très difficile livré,
+temps de l'app divisés par 10), même réseau d'évaluation des deux côtés :
+
+| IA testée | Victoires | Nuls | Défaites | Écart moyen |
+|---|---|---|---|---|
+| `planner:200` : fins de tour par recherche en faisceau (largeur jusqu'à 16), jugées par le réseau | 58 | 8 | 94 | −0,3 |
+| `plannerw1:2000` : une seule suite (la meilleure coup par coup) | 47 | 6 | 107 | −0,7 |
+| `plannerw64:500` : faisceau jusqu'à 64, même temps que `neural` | 55 | 5 | 100 | −0,7 |
+| `plannerow16:500` : joue aussi le tour suivant de l'adversaire avant de juger | 59 | 7 | 94 | +0,2 |
+| `neuralp6:500` (étape 3, rejouée) : le réseau des coups garde 6 coups à simuler | 75 | 10 | 75 | −0,3 |
+| `neuralw:500` : `neural` avec d'autres paiements (moins de chaque ressource, plus d'or) et des recrutements de 1 ou 2 unités | 78 | 7 | 74 | −0,5 |
+
+- Le planificateur (`Level::Planner`) est rapide (moins d'une seconde par coup) mais
+  nettement plus faible : sans simulations, les erreurs du réseau ne se moyennent pas,
+  et la recherche choisit les positions qu'il surestime.
+- Les coups élargis (`Search::wide`) n'apportent rien de mesurable : les paiements et
+  recrutements de l'IA d'origine ne sont pas ce qui limite sa force.
+- Rien ne change dans le jeu. L'arène accepte maintenant l'entrée `games` (4 parties
+  par job) : 160 parties prennent environ 10 à 30 minutes dans GitHub Actions.
+
+### Main de l'IA visible et simulations par règles (faites, intégrées)
+
+Le 02/01/2027, arènes de 160 parties contre le Très difficile d'alors (`neural:500` :
+simulations au hasard, réseau sans la main) :
+
+| IA testée | Victoires | Nuls | Défaites | Écart moyen |
+|---|---|---|---|---|
+| Simulations par règles simples (`Rollout::Rules`) | 93 | 13 | 54 | +0,3 |
+| Règles, puis le meilleur de 3 coups par `strength` (`Rollout::Greedy`) | 20 | 5 | 135 | −5,4 |
+| Réseau qui voit la main de l'IA | 92 | 9 | 58 | +1,9 |
+| Les deux (règles + main), 5 s | 98 | 7 | 55 | +1,9 |
+| Les deux, 2 s seulement | 47 | 5 | 108 | −1,4 |
+
+- **Main de l'IA** (`encode_with_hand`, 96 valeurs de plus, la main adverse reste
+  seulement comptée) : pour chaque objectif, 0 s'il n'est pas en main, sinon 1 + son
+  avancement en dixièmes (11 : réalisable) ; le nombre de chaque carte action ; les cartes
+  merveille. Réseau entraîné sur 18 702 parties (mêmes niveaux que l'étape 1, entrée
+  `hand=1` d'ai-dataset) : bon gagnant prédit 76,0 % (formule 70,5 %), contre 74,6 %
+  (formule 70,9 %) pour le réseau précédent. Gardé sur la branche `ai-model-hand`.
+- **Simulations par règles** : au lieu d'un type de coup tiré uniformément (l'IA
+  d'origine), les types sont pondérés : fonder une ville et merveilles 4, avancées et
+  bâtiments 3, récolte, recrutement, cartes action et déplacements 2, le reste 1. Même
+  coût qu'avant. Comparer 3 coups à chaque pas rend les simulations trop lentes.
+- Le niveau Neural (Très difficile de l'app) utilise maintenant les deux, à 5 s : avec
+  2 s, il est nettement plus faible, le temps de réflexion reste donc inchangé.

@@ -4,7 +4,7 @@
 name: AI arena
 
 on:
-  # By hand: one setting, A against B, 32 games. A model ref is a branch whose
+  # By hand: one setting, A against B, 32 games by default. A model ref is a branch whose
   # ai-value.bin the neural AI uses (empty: the compiled-in network).
   workflow_dispatch:
     inputs:
@@ -13,7 +13,7 @@ on:
         default: "neural:500"
       a_model_ref:
         description: "Network of A: branch holding ai-value.bin (empty: compiled-in)"
-        default: "ai-model"
+        default: ""
       b:
         description: "AI B (level:think_ms)"
         default: "neural:500"
@@ -26,6 +26,9 @@ on:
       b_policy_ref:
         description: "Move network of B (empty: compiled-in)"
         default: ""
+      games:
+        description: "Games (4 per job, at most 20 jobs at once on the free plan)"
+        default: "32"
   pull_request:
     paths:
       - ".github/workflows/ai-arena.yml"
@@ -46,6 +49,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       configs: ${{ steps.configs.outputs.configs }}
+      parts: ${{ steps.configs.outputs.parts }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: jdx/mise-action@94c60b39bc2d90ab2f9bab27f38d3cc4812c1834 # v5.1.0
@@ -67,6 +71,7 @@ jobs:
           B_REF: ${{ inputs.b_model_ref }}
           A_POLICY: ${{ inputs.a_policy_ref }}
           B_POLICY: ${{ inputs.b_policy_ref }}
+          GAMES: ${{ inputs.games || '32' }}
         run: |
           for side in A B; do
             ref=$([ $side = A ] && echo "$A_REF" || echo "$B_REF")
@@ -86,6 +91,7 @@ jobs:
             configs='[{"name":"neural-quarter-time","a":"neural:500","b":"master:2000"},{"name":"neural-same-time","a":"neural:2000","b":"master:2000"}]'
           fi
           echo "configs=$configs" >> "$GITHUB_OUTPUT"
+          echo "parts=$(jq -cn --argjson g "$GAMES" '[range(0; ($g + 3) / 4 | floor)]')" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: arena
@@ -102,7 +108,7 @@ jobs:
         # On pull requests: neural with a quarter of the master's time (the app: 5 s
         # against 20 s), and the same time for both.
         config: ${{ fromJSON(needs.build.outputs.configs) }}
-        part: [0, 1, 2, 3, 4, 5, 6, 7]
+        part: ${{ fromJSON(needs.build.outputs.parts) }}
     steps:
       - uses: actions/download-artifact@v4
         with:

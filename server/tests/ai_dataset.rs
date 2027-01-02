@@ -17,6 +17,8 @@
 //! - `DATASET_MODEL`: network file of the neural AI (default: the compiled-in one).
 //! - `DATASET_POLICY_RATE`: probability that a decision of a neural AI is recorded in
 //!   `policy.bin` (default 0: none), to train the move network.
+//! - `DATASET_HAND`: `1` to also record the player's own hand
+//!   ([`server::ai_features::encode_with_hand`]).
 //! - `DATASET_MAX_MINUTES`: no new game is started after this time.
 //!
 //! Output:
@@ -32,7 +34,7 @@
 //!   value pairs), then for each move the number of values it changes (u16), then for
 //!   each move those values (u16 index + i16 difference pairs).
 
-use server::ai_features::{encode, feature_names};
+use server::ai_features::{encode, encode_with_hand, feature_names, feature_names_with_hand};
 use server::ai_net::ValueNet;
 use server::ai_offline::{DecisionTrace, Level, OfflineAi, strength};
 use server::game::{Game, GameOptions, GameState};
@@ -64,6 +66,7 @@ fn parse_level(name: &str) -> Level {
         "difficile" => Level::Expert,
         "tres_difficile" => Level::Master,
         "neural" | "neuronal" => Level::Neural,
+        "planificateur" => Level::Planner,
         _ => panic!("unknown level {name}"),
     }
 }
@@ -90,7 +93,12 @@ fn level_name(level: Level) -> &'static str {
         Level::Expert => "difficile",
         Level::Master => "tres_difficile",
         Level::Neural => "neuronal",
+        Level::Planner => "planificateur",
     }
+}
+
+fn with_hand() -> bool {
+    std::env::var("DATASET_HAND").is_ok_and(|v| v == "1")
 }
 
 fn env<T: std::str::FromStr>(name: &str, default: T) -> T {
@@ -206,7 +214,11 @@ fn play_game(
                     age: game.age,
                     round: game.round,
                     player: player.index,
-                    features: encode(&game, player.index),
+                    features: if with_hand() {
+                        encode_with_hand(&game, player.index)
+                    } else {
+                        encode(&game, player.index)
+                    },
                     strength_diff: strength_diff(&game, player.index),
                 });
             }
@@ -365,7 +377,11 @@ fn generate_dataset() {
     let expert_ms: f64 = env("DATASET_EXPERT_MS", 400.0);
     let max_minutes: f64 = env("DATASET_MAX_MINUTES", f64::INFINITY);
 
-    let names = feature_names(&new_game(first, false));
+    let names = if with_hand() {
+        feature_names_with_hand(&new_game(first, false))
+    } else {
+        feature_names(&new_game(first, false))
+    };
     let matchups = matchups();
     let net = std::env::var("DATASET_MODEL").ok().map(|path| {
         ValueNet::load(std::path::Path::new(&path), &new_game(first, false))
@@ -466,6 +482,16 @@ fn position_encoding_is_stable() {
     unique.sort();
     unique.dedup();
     assert_eq!(unique.len(), names.len(), "feature names must be unique");
+    let hand_names = feature_names_with_hand(&game);
+    let mut unique = hand_names.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(
+        unique.len(),
+        hand_names.len(),
+        "feature names must be unique"
+    );
+    assert_eq!(hand_names[..names.len()], names[..], "the hand comes after");
     let mut ais: Vec<OfflineAi> = (0..game.players.len())
         .map(|p| OfflineAi::new(p, Level::Easy, 30 + p as u128))
         .collect();
@@ -475,6 +501,8 @@ fn position_encoding_is_stable() {
         for player in game.players.iter().filter(|pl| pl.is_human()) {
             let v = encode(&game, player.index);
             assert_eq!(v.len(), names.len());
+            let v = encode_with_hand(&game, player.index);
+            assert_eq!(v.len(), hand_names.len());
         }
         let action = ais[p].next_action(&game).expect("action");
         game = server::board_history::execute(game, action, p).expect("legal");
